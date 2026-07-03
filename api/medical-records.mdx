@@ -1,0 +1,282 @@
+---
+title: "Medical Record Commands and Queries Reference"
+sidebarTitle: "Medical Records"
+description: "Reference for completing medical encounters, adding structured clinical details, and querying encounter records by patient, doctor, or appointment."
+---
+
+The Medical Records module captures the clinical output of a completed appointment. A `MedicalRecord` is always linked to exactly one appointment and holds the chief complaint plus an ordered list of `ClinicalDetail` entries — each one a JSON payload validated against a `ClinicalFormTemplate` schema. Records are immutable once created; individual clinical details can be appended after the fact via `AddClinicalDetailToMedicalRecord`.
+
+---
+
+## Commands
+
+### CompleteMedicalEncounter
+
+**Type:** `IRequest<Guid>`
+
+Atomically creates a `MedicalRecord` and transitions the linked appointment to a completed state. The handler orchestrates the `MedicalEncounterService`, which validates that the providing doctor matches the appointment's assigned doctor, confirms the appointment is in a bookable state, and validates each `DynamicClinicalDetail` payload against its template's JSON Schema before persisting.
+
+<Note>
+  This command is the **only** way to complete an appointment in ClinicFlow. The record creation and appointment completion happen within the same unit of work — either both are committed or neither is. If any clinical detail payload fails JSON Schema validation, the entire operation rolls back.
+</Note>
+
+```csharp
+public record DynamicClinicalDetailDto(string TemplateCode, string JsonDataPayload);
+
+public sealed record CompleteMedicalEncounterCommand(
+    Guid PatientId,
+    Guid DoctorId,
+    Guid AppointmentId,
+    string ChiefComplaint,
+    IReadOnlyList<DynamicClinicalDetailDto> Details
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="PatientId" type="Guid" required>
+  The patient involved in the encounter. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="DoctorId" type="Guid" required>
+  The doctor completing the encounter. Must match the appointment's assigned doctor or the command is rejected. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment being completed. Must be a non-empty GUID. Throws `EntityNotFoundException` if no matching appointment exists.
+</ParamField>
+
+<ParamField body="ChiefComplaint" type="string" required>
+  The primary symptom or reason for the visit as reported by the patient. Must not be empty.
+</ParamField>
+
+<ParamField body="Details" type="IReadOnlyList<DynamicClinicalDetailDto>">
+  Zero or more structured clinical detail entries. Each entry contains:
+  - `TemplateCode` (`string`, required) — the unique code of the `ClinicalFormTemplate` whose schema governs validation.
+  - `JsonDataPayload` (`string`, required) — the JSON string containing the form field values. Validated against the template's `JsonSchemaDefinition` (JSON Schema draft-07).
+</ParamField>
+
+**Returns:** The newly created `MedicalRecord.Id` as a `Guid`.
+
+---
+
+### AddClinicalDetailToMedicalRecord
+
+**Type:** `IRequest` (returns `Unit`)
+
+Appends a single structured clinical detail entry to an existing medical record after the encounter has been completed. The handler looks up the `ClinicalFormTemplate` by `TemplateCode` and passes it to `MedicalEncounterService.AppendClinicalDetail`, which validates the payload against the template's schema. Duplicate `TemplateCode` entries on the same record are rejected with `DomainErrors.MedicalEncounter.DetailAlreadyExists`.
+
+```csharp
+public sealed record AddClinicalDetailToMedicalRecordCommand(
+    Guid MedicalRecordId,
+    string TemplateCode,
+    string JsonDataPayload
+) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="MedicalRecordId" type="Guid" required>
+  The medical record to append the detail to. Must be a non-empty GUID. Throws `EntityNotFoundException` if not found.
+</ParamField>
+
+<ParamField body="TemplateCode" type="string" required>
+  The unique code of the clinical form template (e.g. `"BLOOD_PRESS"`). Used to look up the template and its schema. Must not be empty.
+</ParamField>
+
+<ParamField body="JsonDataPayload" type="string" required>
+  The JSON string containing the form field values for this entry. Validated against the template's `JsonSchemaDefinition`. Must not be empty.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+## Queries
+
+### GetMedicalRecordById
+
+**Type:** `IRequest<MedicalRecordDto>`
+
+Fetches a complete medical record including all clinical details by primary key.
+
+```csharp
+public sealed record GetMedicalRecordByIdQuery(Guid Id) : IRequest<MedicalRecordDto>;
+```
+
+#### Parameters
+
+<ParamField query="Id" type="Guid" required>
+  The primary key of the medical record. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A `MedicalRecordDto` or throws `EntityNotFoundException`.
+
+---
+
+### GetMedicalRecordByAppointmentId
+
+**Type:** `IRequest<MedicalRecordDto>`
+
+Retrieves the medical record associated with a specific appointment. Because each appointment maps to at most one record, this returns a single DTO.
+
+```csharp
+public sealed record GetMedicalRecordByAppointmentIdQuery(Guid AppointmentId)
+    : IRequest<MedicalRecordDto>;
+```
+
+#### Parameters
+
+<ParamField query="AppointmentId" type="Guid" required>
+  The appointment whose record to retrieve. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A `MedicalRecordDto` or throws `EntityNotFoundException` if the appointment has no associated record.
+
+---
+
+### GetMedicalRecordsByPatientId
+
+**Type:** `IRequest<PaginatedList<MedicalRecordDto>>`
+
+Returns a paginated list of all medical records belonging to a specific patient, ordered from most recent to oldest.
+
+```csharp
+public sealed record GetMedicalRecordsByPatientIdQuery(
+    Guid PatientId,
+    int PageNumber,
+    int PageSize
+) : IRequest<PaginatedList<MedicalRecordDto>>;
+```
+
+#### Parameters
+
+<ParamField query="PatientId" type="Guid" required>
+  The patient whose records to retrieve. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index. Must be ≥ 1.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Number of records per page. Must be between 1 and 100 (inclusive).
+</ParamField>
+
+**Returns:** A `PaginatedList<MedicalRecordDto>`.
+
+---
+
+### GetMedicalRecordsByDoctorId
+
+**Type:** `IRequest<PaginatedList<MedicalRecordDto>>`
+
+Returns a paginated list of all medical records authored by a specific doctor.
+
+```csharp
+public sealed record GetMedicalRecordsByDoctorIdQuery(
+    Guid DoctorId,
+    int PageNumber,
+    int PageSize
+) : IRequest<PaginatedList<MedicalRecordDto>>;
+```
+
+#### Parameters
+
+<ParamField query="DoctorId" type="Guid" required>
+  The doctor whose records to retrieve. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index. Must be ≥ 1.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Number of records per page. Must be between 1 and 100 (inclusive).
+</ParamField>
+
+**Returns:** A `PaginatedList<MedicalRecordDto>`.
+
+---
+
+### GetClinicalDetailByTemplateCode
+
+**Type:** `IRequest<ClinicalDetailDto?>`
+
+Retrieves a single clinical detail entry from a medical record, identified by the template code used to create it. Useful for reading a specific form (e.g. the blood-pressure reading) without loading the entire record.
+
+```csharp
+public sealed record GetClinicalDetailByTemplateCodeQuery(
+    Guid MedicalRecordId,
+    string TemplateCode
+) : IRequest<ClinicalDetailDto?>;
+```
+
+#### Parameters
+
+<ParamField query="MedicalRecordId" type="Guid" required>
+  The record to search within. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField query="TemplateCode" type="string" required>
+  The template code to look for (e.g. `"BLOOD_PRESS"`). Must not be empty.
+</ParamField>
+
+**Returns:** A `ClinicalDetailDto` if a detail with that template code exists on the record, otherwise `null`.
+
+---
+
+## Response Shapes
+
+### MedicalRecordDto
+
+```csharp
+public sealed record MedicalRecordDto(
+    Guid Id,
+    Guid PatientId,
+    Guid DoctorId,
+    Guid AppointmentId,
+    string ChiefComplaint,
+    IReadOnlyList<ClinicalDetailDto> ClinicalDetails
+);
+```
+
+<ResponseField name="Id" type="Guid">
+  The unique identifier of the medical record.
+</ResponseField>
+
+<ResponseField name="PatientId" type="Guid">
+  The patient this record belongs to.
+</ResponseField>
+
+<ResponseField name="DoctorId" type="Guid">
+  The doctor who completed the encounter.
+</ResponseField>
+
+<ResponseField name="AppointmentId" type="Guid">
+  The appointment this record is linked to (one-to-one).
+</ResponseField>
+
+<ResponseField name="ChiefComplaint" type="string">
+  The primary symptom or reason for the visit as recorded at the time of the encounter.
+</ResponseField>
+
+<ResponseField name="ClinicalDetails" type="IReadOnlyList<ClinicalDetailDto>">
+  The ordered list of structured clinical detail entries collected during this encounter.
+</ResponseField>
+
+---
+
+### ClinicalDetailDto
+
+```csharp
+public sealed record ClinicalDetailDto(string TemplateCode, string JsonDataPayload);
+```
+
+<ResponseField name="TemplateCode" type="string">
+  The unique business key code of the `ClinicalFormTemplate` used (e.g. `"BLOOD_PRESS"`).
+</ResponseField>
+
+<ResponseField name="JsonDataPayload" type="string">
+  The raw JSON payload containing the form field values, previously validated against the template's JSON Schema draft-07 definition.
+</ResponseField>

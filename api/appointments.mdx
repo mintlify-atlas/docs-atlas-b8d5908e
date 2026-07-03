@@ -1,0 +1,865 @@
+---
+title: "Appointment Commands and Queries: Full CQRS Reference"
+sidebarTitle: "Appointments"
+description: "Complete CQRS reference for scheduling, rescheduling, cancelling, checking in, and querying appointments across all actor roles in ClinicFlow."
+---
+
+Appointments in ClinicFlow follow a strict lifecycle enforced at the domain level. Every status transition is gated by invariants on the `Appointment` aggregate. Commands are dispatched via MediatR and are grouped by the actor initiating the action — Patient, Doctor, or Staff (Receptionist/Admin). All write commands commit via `IUnitOfWork` and raise domain events consumed by registered `INotificationHandler` implementations.
+
+The `AppointmentStatus` enum governs the full lifecycle:
+
+| Value | Name | Description |
+|-------|------|-------------|
+| 1 | `Scheduled` | Newly booked, awaiting check-in |
+| 3 | `InProgress` | Doctor has started the consultation |
+| 4 | `Completed` | Consultation finished |
+| 5 | `Cancelled` | Cancelled within the allowed window — no penalty |
+| 6 | `NoShow` | Patient did not attend |
+| 7 | `LateCancellation` | Cancelled after the allowed window — penalty applied |
+| 8 | `CheckedIn` | Patient arrived and checked in by staff |
+| 9 | `RequiresReassignment` | Doctor was suspended; awaiting reassignment |
+
+---
+
+## Scheduling Commands
+
+<Tabs>
+  <Tab title="Patient">
+
+### `ScheduleByPatientCommand`
+
+Schedules a new appointment initiated by a patient (or a guardian acting on behalf of a patient).
+
+**Returns:** `IRequest<Guid>` — the new appointment's `Id`.
+
+```csharp
+public sealed record ScheduleByPatientCommand(
+    Guid InitiatorUserId,
+    Guid TargetPatientId,
+    Guid DoctorId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    string? PatientNotes = null
+) : IRequest<Guid>;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the logged-in patient (or guardian) dispatching the command.
+</ParamField>
+
+<ParamField body="TargetPatientId" type="Guid" required>
+  The `Patient.Id` for whom the appointment is being booked. May differ from the initiator if a guardian is acting on behalf of a dependent.
+</ParamField>
+
+<ParamField body="DoctorId" type="Guid" required>
+  The `Doctor.Id` to book with.
+</ParamField>
+
+<ParamField body="AppointmentTypeId" type="Guid" required>
+  The `AppointmentTypeDefinition.Id` defining the type of consultation.
+</ParamField>
+
+<ParamField body="ScheduledDate" type="DateOnly" required>
+  The appointment date. Must be today or in the future (validated against `TimeProvider.GetUtcNow()`).
+</ParamField>
+
+<ParamField body="StartTime" type="TimeOnly" required>
+  Appointment start time.
+</ParamField>
+
+<ParamField body="EndTime" type="TimeOnly" required>
+  Appointment end time. Must be after `StartTime`.
+</ParamField>
+
+<ParamField body="PatientNotes" type="string?" required={false}>
+  Optional patient-supplied notes. Maximum 500 characters.
+</ParamField>
+
+**Handler behaviour:**
+1. Resolves `TargetPatient`, `InitiatorPatient` (via `patientRepository.GetByUserIdAsync`), `Doctor`, `User` (for `IsPhoneVerified`), and `AppointmentType`.
+2. Loads active patient penalties from `IPatientPenaltyRepository`.
+3. Fetches the doctor's schedule for the day via `IScheduleRepository.GetByDoctorAndDayAsync`.
+4. Checks for slot conflicts via `IAppointmentRepository.HasConflictAsync`. Throws `AppointmentConflictException` on conflict.
+5. Calls `IRegionalSchedulingService.EnforceSchedulingRegulations` for regional compliance.
+6. Delegates to `AppointmentSchedulingService.ScheduleByPatient(...)` which validates phone verification, patient–guardian relationships, age eligibility, penalty eligibility, and slot fit.
+7. Persists and returns the new `Appointment.Id`.
+
+**Domain event raised:** `AppointmentScheduledEvent`
+
+<Note>
+  The initiating patient's phone must be verified (`IsPhoneVerified = true`) before this command succeeds. Use `SendPhoneVerificationCommand` and `VerifyPhoneCommand` to complete verification first.
+</Note>
+
+  </Tab>
+  <Tab title="Doctor">
+
+### `ScheduleByDoctorCommand`
+
+Schedules an appointment for a patient, initiated by the treating doctor. Doctors can overbook their own schedule.
+
+**Returns:** `IRequest<Guid>` — the new appointment's `Id`.
+
+```csharp
+public sealed record ScheduleByDoctorCommand(
+    Guid InitiatorUserId,
+    Guid TargetPatientId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    bool IsOverbook,
+    bool HasGuardianConsentVerified
+) : IRequest<Guid>;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the doctor dispatching the command. Resolved to a `Doctor` entity via `doctorRepository.GetByUserIdAsync`.
+</ParamField>
+
+<ParamField body="TargetPatientId" type="Guid" required>
+  The `Patient.Id` to book for.
+</ParamField>
+
+<ParamField body="AppointmentTypeId" type="Guid" required>
+  The `AppointmentTypeDefinition.Id`.
+</ParamField>
+
+<ParamField body="ScheduledDate" type="DateOnly" required>
+  Appointment date.
+</ParamField>
+
+<ParamField body="StartTime" type="TimeOnly" required>
+  Appointment start time.
+</ParamField>
+
+<ParamField body="EndTime" type="TimeOnly" required>
+  Appointment end time. Must be after `StartTime`.
+</ParamField>
+
+<ParamField body="IsOverbook" type="bool" required>
+  When `true`, skips the conflict check — allowing the doctor to deliberately overbook a slot.
+</ParamField>
+
+<ParamField body="HasGuardianConsentVerified" type="bool" required>
+  Set to `true` if the doctor has confirmed guardian consent for a minor patient. Passed to the age eligibility validator.
+</ParamField>
+
+**Handler behaviour:** Resolves doctor (from `InitiatorUserId`), patient, appointment type, schedule. Skips conflict check when `IsOverbook = true`. Delegates to `AppointmentSchedulingService.ScheduleByDoctor`.
+
+**Domain event raised:** `AppointmentScheduledEvent`
+
+  </Tab>
+  <Tab title="Staff">
+
+### `ScheduleByStaffCommand`
+
+Schedules an appointment for a patient on behalf of a specific doctor, initiated by reception or admin staff.
+
+**Returns:** `IRequest<Guid>` — the new appointment's `Id`.
+
+```csharp
+public sealed record ScheduleByStaffCommand(
+    Guid InitiatorUserId,
+    Guid TargetPatientId,
+    Guid DoctorId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    bool HasGuardianConsentVerified,
+    bool IsOverbook
+) : IRequest<Guid>;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the staff member dispatching the command.
+</ParamField>
+
+<ParamField body="TargetPatientId" type="Guid" required>
+  The `Patient.Id` to book for.
+</ParamField>
+
+<ParamField body="DoctorId" type="Guid" required>
+  The `Doctor.Id` to assign the appointment to.
+</ParamField>
+
+<ParamField body="AppointmentTypeId" type="Guid" required>
+  The `AppointmentTypeDefinition.Id`.
+</ParamField>
+
+<ParamField body="ScheduledDate" type="DateOnly" required>
+  Appointment date.
+</ParamField>
+
+<ParamField body="StartTime" type="TimeOnly" required>
+  Appointment start time.
+</ParamField>
+
+<ParamField body="EndTime" type="TimeOnly" required>
+  Appointment end time. Must be after `StartTime`.
+</ParamField>
+
+<ParamField body="HasGuardianConsentVerified" type="bool" required>
+  Whether guardian consent has been verified for minor patients.
+</ParamField>
+
+<ParamField body="IsOverbook" type="bool" required>
+  When `true`, skips the slot conflict check.
+</ParamField>
+
+**Domain event raised:** `AppointmentScheduledEvent`
+
+  </Tab>
+</Tabs>
+
+---
+
+## Rescheduling Commands
+
+<Tabs>
+  <Tab title="Patient">
+
+### `RescheduleByPatientCommand`
+
+Reschedules an existing appointment at the patient's request. Patients are limited to **one reschedule** per appointment (`RescheduleCount >= 1` throws).
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record RescheduleByPatientCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    string? NewPatientNotes = null
+) : IRequest;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the patient initiating the reschedule.
+</ParamField>
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to reschedule.
+</ParamField>
+
+<ParamField body="NewDate" type="DateOnly" required>
+  New appointment date. Must be in the future.
+</ParamField>
+
+<ParamField body="NewStartTime" type="TimeOnly" required>
+  New start time.
+</ParamField>
+
+<ParamField body="NewEndTime" type="TimeOnly" required>
+  New end time. Must be after `NewStartTime`.
+</ParamField>
+
+<ParamField body="NewPatientNotes" type="string?" required={false}>
+  Updated patient notes. Maximum 500 characters.
+</ParamField>
+
+**Handler behaviour:** Resolves appointment, patient (target and initiator), doctor, appointment type, and penalties. Checks conflict on new slot. Delegates to `AppointmentReschedulingService.RescheduleByPatient`.
+
+**Domain event raised:** `AppointmentRescheduledEvent` (carries `previousDate` and `previousTimeRange`)
+
+  </Tab>
+  <Tab title="Doctor">
+
+### `RescheduleByDoctorCommand`
+
+Reschedules an appointment initiated by the treating doctor.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record RescheduleByDoctorCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    bool IsOverbook
+) : IRequest;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the doctor. Resolved to `Doctor` entity.
+</ParamField>
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to reschedule.
+</ParamField>
+
+<ParamField body="NewDate" type="DateOnly" required>
+  New appointment date.
+</ParamField>
+
+<ParamField body="NewStartTime" type="TimeOnly" required>
+  New start time.
+</ParamField>
+
+<ParamField body="NewEndTime" type="TimeOnly" required>
+  New end time. Must be after `NewStartTime`.
+</ParamField>
+
+<ParamField body="IsOverbook" type="bool" required>
+  When `true`, skips conflict validation on the new slot.
+</ParamField>
+
+**Domain event raised:** `AppointmentRescheduledEvent`
+
+  </Tab>
+  <Tab title="Staff">
+
+### `RescheduleByStaffCommand`
+
+Reschedules an appointment initiated by reception or admin staff.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record RescheduleByStaffCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    bool IsOverbook
+) : IRequest;
+```
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the staff member.
+</ParamField>
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to reschedule.
+</ParamField>
+
+<ParamField body="NewDate" type="DateOnly" required>
+  New appointment date.
+</ParamField>
+
+<ParamField body="NewStartTime" type="TimeOnly" required>
+  New start time.
+</ParamField>
+
+<ParamField body="NewEndTime" type="TimeOnly" required>
+  New end time. Must be after `NewStartTime`.
+</ParamField>
+
+<ParamField body="IsOverbook" type="bool" required>
+  When `true`, skips conflict validation.
+</ParamField>
+
+**Domain event raised:** `AppointmentRescheduledEvent`
+
+  </Tab>
+</Tabs>
+
+---
+
+## Cancellation Commands
+
+<Tabs>
+  <Tab title="Patient">
+
+### `CancelAppointmentByPatientCommand`
+
+Cancels an appointment at the patient's request. The handler applies regional late-cancellation rules; if cancelled too close to the appointment time, status becomes `LateCancellation` (penalty applied) rather than `Cancelled`.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record CancelAppointmentByPatientCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId,
+    string? Reason
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to cancel.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the patient (or guardian) initiating the cancellation.
+</ParamField>
+
+<ParamField body="Reason" type="string?" required={false}>
+  Optional free-text cancellation reason stored on the appointment.
+</ParamField>
+
+**Handler behaviour:** Resolves appointment, patient, appointment type, doctor, and specialty. Calls `AppointmentCancellationService.CancelByPatient(...)` with a context containing the specialty and category — used by the regional service to determine the late-cancellation window.
+
+**Domain events raised:** `AppointmentCancelledEvent` (normal) or `AppointmentLateCancelledEvent` (late). The `AppointmentLateCancelledEventHandler` processes penalty creation.
+
+  </Tab>
+  <Tab title="Doctor">
+
+### `CancelAppointmentByDoctorCommand`
+
+Cancels an appointment initiated by the treating doctor. Only the appointment's assigned doctor can cancel it this way.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record CancelAppointmentByDoctorCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId,
+    string? Reason
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to cancel.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the doctor. Resolved to `Doctor` entity; `InitiatorDoctorId` is validated against `appointment.DoctorId`.
+</ParamField>
+
+<ParamField body="Reason" type="string?" required={false}>
+  Optional cancellation reason.
+</ParamField>
+
+**Domain event raised:** `AppointmentCancelledEvent` or `AppointmentLateCancelledEvent`
+
+  </Tab>
+  <Tab title="Staff">
+
+### `CancelAppointmentByStaffCommand`
+
+Cancels an appointment initiated by reception or admin staff. A reason is required.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record CancelAppointmentByStaffCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId,
+    string Reason
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to cancel.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the staff member.
+</ParamField>
+
+<ParamField body="Reason" type="string" required>
+  Mandatory reason for the cancellation (non-nullable, unlike the patient and doctor variants).
+</ParamField>
+
+**Domain event raised:** `AppointmentCancelledEvent` or `AppointmentLateCancelledEvent`
+
+  </Tab>
+</Tabs>
+
+---
+
+## Lifecycle Transition Commands
+
+### `CheckInAppointmentByStaffCommand`
+
+Records a patient's arrival and moves the appointment from `Scheduled` → `CheckedIn`.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record CheckInAppointmentByStaffCommand(
+    Guid AppointmentId,
+    string? ReceptionistNotes = null
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to check in. Must be in `Scheduled` status.
+</ParamField>
+
+<ParamField body="ReceptionistNotes" type="string?" required={false}>
+  Optional arrival notes stored on `Appointment.ReceptionistNotes`.
+</ParamField>
+
+**Handler behaviour:** Calls `appointment.CheckIn(today, receptionistNotes)`. Throws `DomainValidationException` (`DomainErrors.Appointment.CannotCheckIn`) if not in `Scheduled` status. Records `CheckedInAt` date.
+
+**Domain event raised:** `AppointmentCheckedInEvent`
+
+---
+
+### `StartAppointmentByDoctorCommand`
+
+Starts a consultation, transitioning the appointment from `CheckedIn` → `InProgress`. Only the appointment's assigned doctor can start it.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record StartAppointmentByDoctorCommand(Guid AppointmentId, Guid InitiatorUserId)
+    : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to start. Must be in `CheckedIn` status.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the doctor. Resolved to `Doctor`; `doctor.Id` must match `appointment.DoctorId`, otherwise `DomainValidationException` (`DomainErrors.Appointment.UnauthorizedDoctor`) is thrown.
+</ParamField>
+
+**Domain event raised:** `AppointmentStartedEvent`
+
+---
+
+## No-Show Commands
+
+### `MarkAppointmentAsNoShowByDoctorCommand`
+
+Marks a `Scheduled` appointment as a no-show, initiated by the treating doctor. Only the assigned doctor can use this variant.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record MarkAppointmentAsNoShowByDoctorCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment. Must be in `Scheduled` status.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the doctor. `doctor.Id` must match `appointment.DoctorId`; otherwise `AppointmentNoShowUnauthorizedException` is thrown.
+</ParamField>
+
+**Domain event raised:** `AppointmentMarkedAsNoShowEvent`. The `AppointmentMarkedAsNoShowEventHandler` creates a patient penalty record.
+
+---
+
+### `MarkAppointmentAsNoShowByStaffCommand`
+
+Marks a `Scheduled` appointment as a no-show, initiated by staff. No doctor-ownership check is performed.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record MarkAppointmentAsNoShowByStaffCommand(Guid AppointmentId) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment. Must be in `Scheduled` status.
+</ParamField>
+
+**Domain event raised:** `AppointmentMarkedAsNoShowEvent`
+
+---
+
+## ReassignAppointmentCommand
+
+Reassigns a `RequiresReassignment` appointment to a new doctor with a new slot. Used after a doctor suspension.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record ReassignAppointmentCommand(
+    Guid AppointmentId,
+    Guid NewDoctorId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment in `RequiresReassignment` status.
+</ParamField>
+
+<ParamField body="NewDoctorId" type="Guid" required>
+  The `Doctor.Id` to assign the appointment to.
+</ParamField>
+
+<ParamField body="NewDate" type="DateOnly" required>
+  New appointment date.
+</ParamField>
+
+<ParamField body="NewStartTime" type="TimeOnly" required>
+  New start time.
+</ParamField>
+
+<ParamField body="NewEndTime" type="TimeOnly" required>
+  New end time. Must be after `NewStartTime`.
+</ParamField>
+
+**Handler behaviour:** Validates the new doctor exists, fetches their schedule for the day, checks for slot conflicts (no overbook allowed), then calls `AppointmentReassignmentService.Reassign(...)` which transitions status back to `Scheduled` with the new doctor and slot.
+
+**Domain event raised:** `AppointmentReassignedEvent` (carries `previousDoctorId`)
+
+---
+
+## CleanExpiredDisplacedAppointmentsCommand
+
+Background/scheduled command that cancels any `RequiresReassignment` appointments whose `ScheduledDate` has already passed (system timeout). No patient penalty is applied as the clinic bears responsibility.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record CleanExpiredDisplacedAppointmentsCommand : IRequest;
+```
+
+This record has **no parameters** — it is intended to be dispatched by a background job (e.g., a Hangfire cron or a .NET `IHostedService`).
+
+**Handler behaviour:**
+1. Gets all expired displaced appointments via `IAppointmentRepository.GetExpiredDisplacedAppointmentsAsync(now)`.
+2. Calls `appointment.CancelDueToSystemTimeout(today)` on each — sets `CancellationReason = "System timeout: Displaced appointment was not reassigned."` and status to `Cancelled`.
+3. Persists all changes in one `SaveChangesAsync` call.
+
+**Domain event raised per appointment:** `AppointmentSystemCancelledEvent`
+
+---
+
+## Notes Update Commands
+
+### `UpdatePatientNotesByPatientCommand`
+
+Updates the patient-visible notes on an appointment, initiated by the patient (or guardian).
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record UpdatePatientNotesByPatientCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId,
+    string? Notes
+) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment to update. Must be in `Scheduled` or `RequiresReassignment` status.
+</ParamField>
+
+<ParamField body="InitiatorUserId" type="Guid" required>
+  The `UserId` of the patient initiating the update. `PatientAccessService.EnsureCanActOnBehalfOf` validates that the initiator is the patient or their guardian.
+</ParamField>
+
+<ParamField body="Notes" type="string?" required={false}>
+  New notes. `null` clears the field.
+</ParamField>
+
+---
+
+### `UpdatePatientNotesByStaffCommand`
+
+Updates the patient notes on an appointment, initiated by staff. No ownership check; staff can update any patient's notes.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record UpdatePatientNotesByStaffCommand(Guid AppointmentId, string? Notes) : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment. Must be in `Scheduled` or `RequiresReassignment` status.
+</ParamField>
+
+<ParamField body="Notes" type="string?" required={false}>
+  New patient notes. `null` clears the field.
+</ParamField>
+
+---
+
+### `UpdateReceptionistNotesByStaffCommand`
+
+Updates the internal receptionist notes on an appointment. Only allowed when the appointment is in `CheckedIn` status.
+
+**Returns:** `IRequest` (no return value)
+
+```csharp
+public sealed record UpdateReceptionistNotesByStaffCommand(Guid AppointmentId, string? Notes)
+    : IRequest;
+```
+
+<ParamField body="AppointmentId" type="Guid" required>
+  The appointment. Must be in `CheckedIn` status. Throws `DomainValidationException` (`DomainErrors.Appointment.CannotUpdateNotes`) otherwise.
+</ParamField>
+
+<ParamField body="Notes" type="string?" required={false}>
+  New receptionist notes. `null` clears the field.
+</ParamField>
+
+---
+
+## Queries
+
+### `GetAppointmentByIdQuery`
+
+Retrieves a single appointment by its Id.
+
+**Returns:** `IRequest<AppointmentDto>`
+
+```csharp
+public sealed record GetAppointmentByIdQuery(Guid AppointmentId) : IRequest<AppointmentDto>;
+```
+
+<ParamField query="AppointmentId" type="Guid" required>
+  The appointment's primary key. Throws `EntityNotFoundException` if not found.
+</ParamField>
+
+---
+
+### `GetAppointmentsByPatientIdQuery`
+
+Retrieves a paginated list of all appointments for a specific patient.
+
+**Returns:** `IRequest<PaginatedList<AppointmentDto>>`
+
+```csharp
+public sealed record GetAppointmentsByPatientIdQuery(Guid PatientId, int PageNumber, int PageSize)
+    : IRequest<PaginatedList<AppointmentDto>>;
+```
+
+<ParamField query="PatientId" type="Guid" required>
+  The `Patient.Id` (not the `UserId`) to filter by.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Records per page.
+</ParamField>
+
+---
+
+### `GetAppointmentsByDoctorIdQuery`
+
+Retrieves a paginated list of a doctor's appointments filtered to a specific date.
+
+**Returns:** `IRequest<PaginatedList<AppointmentDto>>`
+
+```csharp
+public sealed record GetAppointmentsByDoctorIdQuery(
+    Guid DoctorId,
+    DateOnly Date,
+    int PageNumber,
+    int PageSize
+) : IRequest<PaginatedList<AppointmentDto>>;
+```
+
+<ParamField query="DoctorId" type="Guid" required>
+  The `Doctor.Id` to filter by.
+</ParamField>
+
+<ParamField query="Date" type="DateOnly" required>
+  The specific date to retrieve appointments for.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Records per page.
+</ParamField>
+
+---
+
+### `GetAppointmentsByDateRangeQuery`
+
+Retrieves a paginated list of all appointments within an inclusive date range across all doctors and patients.
+
+**Returns:** `IRequest<PaginatedList<AppointmentDto>>`
+
+```csharp
+public sealed record GetAppointmentsByDateRangeQuery(
+    DateOnly StartDate,
+    DateOnly EndDate,
+    int PageNumber,
+    int PageSize
+) : IRequest<PaginatedList<AppointmentDto>>;
+```
+
+<ParamField query="StartDate" type="DateOnly" required>
+  Inclusive range start date.
+</ParamField>
+
+<ParamField query="EndDate" type="DateOnly" required>
+  Inclusive range end date.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Records per page.
+</ParamField>
+
+---
+
+## AppointmentDto Response Shape
+
+All appointment queries return `AppointmentDto` or `PaginatedList<AppointmentDto>`.
+
+```csharp
+public sealed record AppointmentDto(
+    Guid Id,
+    Guid PatientId,
+    Guid DoctorId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    AppointmentStatus Status,
+    string PatientNotes,
+    string ReceptionistNotes
+);
+```
+
+<ResponseField name="Id" type="Guid">
+  The appointment's primary key.
+</ResponseField>
+
+<ResponseField name="PatientId" type="Guid">
+  The `Patient` entity's Id (not the `UserId`).
+</ResponseField>
+
+<ResponseField name="DoctorId" type="Guid">
+  The `Doctor` entity's Id.
+</ResponseField>
+
+<ResponseField name="AppointmentTypeId" type="Guid">
+  The `AppointmentTypeDefinition.Id`.
+</ResponseField>
+
+<ResponseField name="ScheduledDate" type="DateOnly">
+  The date the appointment is scheduled for.
+</ResponseField>
+
+<ResponseField name="StartTime" type="TimeOnly">
+  Start time of the appointment slot (from `TimeRange.Start`).
+</ResponseField>
+
+<ResponseField name="EndTime" type="TimeOnly">
+  End time of the appointment slot (from `TimeRange.End`).
+</ResponseField>
+
+<ResponseField name="Status" type="AppointmentStatus">
+  Current lifecycle status. See the status table at the top of this page.
+</ResponseField>
+
+<ResponseField name="PatientNotes" type="string">
+  Patient-supplied notes. Empty string if none.
+</ResponseField>
+
+<ResponseField name="ReceptionistNotes" type="string">
+  Staff/receptionist notes added at check-in. Empty string if none.
+</ResponseField>

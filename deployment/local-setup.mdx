@@ -1,0 +1,137 @@
+---
+title: "Run ClinicFlow Locally with Docker and .NET 10"
+sidebarTitle: "Local Setup"
+description: "Step-by-step guide to spinning up a ClinicFlow development environment on your machine using Docker Compose and the .NET 10 SDK."
+---
+
+ClinicFlow runs on **.NET 10** and uses **PostgreSQL 17** as its data store. The fastest path to a working local environment is a single `docker compose` command for the database plus a few `dotnet` CLI commands for migrations and tests. This guide walks you through every step.
+
+<Note>
+  ClinicFlow does not yet have an HTTP API layer. There is no web server to start — the project currently exposes its domain and application logic as a class library. Running the project locally means applying the database schema and executing tests.
+</Note>
+
+## Prerequisites
+
+Before you begin, ensure the following tools are installed and available on your `PATH`:
+
+| Tool | Minimum Version | Purpose |
+|---|---|---|
+| [.NET SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | 10.0 | Build, test, and run EF Core CLI tools |
+| [Docker](https://docs.docker.com/get-docker/) | 24+ | Container runtime for PostgreSQL |
+| [Docker Compose](https://docs.docker.com/compose/install/) | 2.20+ | Orchestrate the local Postgres service |
+
+Verify your installation:
+
+```bash
+dotnet --version      # should print 10.x.x
+docker --version      # should print 24.x.x or later
+docker compose version
+```
+
+## Setup Steps
+
+<Steps>
+
+### Clone the repository
+
+```bash
+git clone https://github.com/0Crazy-0/ClinicFlow.git
+cd ClinicFlow
+```
+
+### Start PostgreSQL with Docker Compose
+
+ClinicFlow ships a dedicated `docker-compose.local.yml` file that starts a single PostgreSQL 17 container pre-configured for local development. Start it with:
+
+```bash
+docker compose -f docker-compose.local.yml up -d
+```
+
+The compose file creates a named volume so your data persists across container restarts:
+
+```yaml
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ClinicFlowDb_Local
+    environment:
+      POSTGRES_DB: ClinicFlowDb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - clinicflow-db-data:/var/lib/postgresql/data
+
+volumes:
+  clinicflow-db-data:
+```
+
+Confirm the container is healthy before proceeding:
+
+```bash
+docker ps --filter name=ClinicFlowDb_Local
+```
+
+### Apply EF Core migrations
+
+With the database running, apply all pending migrations to create the schema. The `--project` flag tells the EF Core CLI where the `DbContext` and migration history live:
+
+```bash
+dotnet ef database update --project ClinicFlow.Infrastructure
+```
+
+This command discovers `ApplicationDbContextFactory` at design time, connects to `localhost:5432`, and runs every migration under `ClinicFlow.Infrastructure/Migrations/` in order.
+
+### (Optional) Seed development data
+
+The `ApplicationDbContextFactory` is wired to call `DbSeeder.Seed` via EF Core's `UseSeeding` hook. Seeding runs automatically when you use `dotnet ef database update` if the database has no users yet — the seeder checks `context.Users.Any()` before writing anything.
+
+To trigger seeding on an already-migrated database, drop and recreate the schema:
+
+```bash
+dotnet ef database drop --project ClinicFlow.Infrastructure --force
+dotnet ef database update --project ClinicFlow.Infrastructure
+```
+
+The seeder creates a realistic dataset including 35 doctors, 120 patients, 500 appointments, 250 medical records, and associated penalties.
+
+<Tip>
+  The seeding layer is powered by [**Bogus**](https://github.com/bchavez/Bogus), a widely used .NET fake-data library included in `ClinicFlow.Infrastructure`. It uses a fixed random seed (`Randomizer.Seed = new Random(42)`) so the generated data is fully deterministic — every `dotnet ef database update` on a fresh database produces the identical dataset.
+</Tip>
+
+### Run the test suite
+
+Confirm everything is wired correctly by running all three test projects at once:
+
+```bash
+dotnet test
+```
+
+The command discovers and executes tests in:
+- `ClinicFlow.Domain.Tests` — pure unit tests, no external dependencies
+- `ClinicFlow.Application.Tests` — unit tests with mocked infrastructure
+- `ClinicFlow.Infrastructure.Tests` — integration tests that spin up a real PostgreSQL container via Testcontainers
+
+To collect code coverage in OpenCover format (same format used by CI):
+
+```bash
+dotnet test --collect:"XPlat Code Coverage" \
+  -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+```
+
+</Steps>
+
+## Stopping and cleaning up
+
+Stop the Postgres container without removing the data volume:
+
+```bash
+docker compose -f docker-compose.local.yml stop
+```
+
+To remove the container **and** the persistent volume:
+
+```bash
+docker compose -f docker-compose.local.yml down -v
+```

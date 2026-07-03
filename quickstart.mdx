@@ -1,47 +1,136 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Get ClinicFlow Running Locally in Minutes"
+sidebarTitle: "Quickstart"
+description: "Set up a local ClinicFlow development environment with Docker-hosted PostgreSQL, EF Core migrations, and a full test-suite verification run."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+This guide walks you through cloning ClinicFlow, starting a local PostgreSQL 17 database with Docker Compose, applying Entity Framework Core migrations, and confirming everything works by running the test suite. The whole process takes fewer than five minutes on a machine that already has .NET 10 and Docker installed.
 
 ## Prerequisites
 
-Before you begin, you must have:
+Before you start, make sure the following tools are available on your machine:
 
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
+- **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** — required to build and run the solution
+- **[Docker](https://docs.docker.com/get-docker/) / [Docker Compose](https://docs.docker.com/compose/)** — required to run the PostgreSQL container
 
-## Get started
+Verify your installations:
+
+```bash
+dotnet --version   # should print 10.x.x
+docker --version   # should print Docker version 24+
+```
+
+---
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+
+  <Step title="Clone the repository">
+    Clone the ClinicFlow repository and navigate into the project root:
 
     ```bash
-    npm install your-package
+    git clone https://github.com/0Crazy-0/ClinicFlow.git
+    cd ClinicFlow
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+
+  <Step title="Start PostgreSQL with Docker Compose">
+    ClinicFlow ships a `docker-compose.local.yml` file that spins up a PostgreSQL 17 Alpine container pre-configured for local development:
+
+    ```yaml
+    services:
+      postgres:
+        image: postgres:17-alpine
+        container_name: ClinicFlowDb_Local
+        environment:
+          POSTGRES_DB: ClinicFlowDb
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - "5432:5432"
+        volumes:
+          - clinicflow-db-data:/var/lib/postgresql/data
+
+    volumes:
+      clinicflow-db-data:
+    ```
+
+    Start the container in detached mode:
 
     ```bash
-    your-cli init
+    docker compose -f docker-compose.local.yml up -d
     ```
-  </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+
+    The container is named `ClinicFlowDb_Local` and listens on the default PostgreSQL port `5432`. Data is persisted in the named volume `clinicflow-db-data` so it survives container restarts.
+
+    Confirm the container is healthy:
 
     ```bash
-    your-cli start
+    docker ps --filter "name=ClinicFlowDb_Local"
     ```
   </Step>
+
+  <Step title="Apply EF Core migrations">
+    Migrations live in `ClinicFlow.Infrastructure`. The `ApplicationDbContextFactory` provides the design-time `DbContext` that the EF Core CLI uses when running migrations outside of a host application.
+
+    Before running migrations, make sure your connection string in `ClinicFlow.Infrastructure/appsettings.json` (or the local environment configuration) matches the Docker container credentials:
+
+    ```json
+    {
+      "Database": {
+        "ConnectionString": "Host=localhost;Port=5432;Database=ClinicFlowDb;Username=postgres;Password=postgres",
+        "SeedOnStartup": true
+      }
+    }
+    ```
+
+    Apply all pending migrations from the project root:
+
+    ```bash
+    dotnet ef database update \
+      --project ClinicFlow.Infrastructure \
+      --startup-project ClinicFlow.Infrastructure
+    ```
+
+    EF Core will run every migration in chronological order, creating all tables, check constraints, and column configurations. When `SeedOnStartup` is `true`, the `DbSeeder` will also populate the database with Bogus-generated sample data on the next `DbContext` initialization.
+
+    <Tip>
+      The **Bogus** library (v35.6.5) is included in `ClinicFlow.Infrastructure` and is wired into EF Core's `UseSeeding` / `UseAsyncSeeding` hooks. When `SeedOnStartup: true` is set, `DbSeeder` generates realistic fake doctors, patients, specialties, appointment types, and appointments automatically — no manual SQL scripts required.
+    </Tip>
+  </Step>
+
+  <Step title="Run the tests to verify">
+    The solution includes three test projects — `ClinicFlow.Domain.Tests`, `ClinicFlow.Application.Tests`, and `ClinicFlow.Infrastructure.Tests`. Run them all from the repo root with a single command:
+
+    ```bash
+    dotnet test
+    ```
+
+    A successful run with all tests passing confirms that:
+    - The domain entities and services enforce their business rules correctly.
+    - Application command and query handlers behave as expected.
+    - Infrastructure components (repositories, UnitOfWork, configurations) interact with the database correctly.
+
+    To run a specific test project in isolation:
+
+    ```bash
+    dotnet test ClinicFlow.Domain.Tests
+    dotnet test ClinicFlow.Application.Tests
+    dotnet test ClinicFlow.Infrastructure.Tests
+    ```
+  </Step>
+
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+---
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+## What's next
+
+<Note>
+  ClinicFlow does not yet have an HTTP API layer (no ASP.NET Core Web API or minimal API host project). Integration with the application currently happens directly through MediatR — send a command or query via `IMediator.Send()` from any host that registers both `AddApplicationServices()` and `AddInfrastructureServices()`.
+</Note>
+
+Once your local environment is running, explore the rest of the documentation:
+
+- **[Architecture](/architecture)** — understand the three-layer structure and how the CQRS pipeline is wired.
+- **[Domain Model](/concepts/domain-model)** — learn about the entities, value objects, and domain events driving the business logic.
+- **[Appointments](/features/appointments)** — trace the full appointment lifecycle from scheduling through completion or cancellation.

@@ -1,0 +1,432 @@
+---
+title: "Patient Profile Commands and Queries Reference"
+sidebarTitle: "Patients"
+description: "Reference for all patient profile commands and queries, including family member management, medical profile updates, and account closure operations."
+---
+
+The Patients module manages the full lifecycle of patient profiles in ClinicFlow. A single user account can own multiple patient profiles — one `Self` profile for the account holder and any number of family-member profiles (`Child`, `Spouse`, `Parent`, `Sibling`, `Other`). All commands run through FluentValidation before reaching the handler, and all queries return `PatientDto` projections.
+
+<Tip>
+  **Basic vs. complete profiles:** ClinicFlow distinguishes between a *basic profile* (name and date of birth only) and a *complete profile* (which also includes blood type, allergies, chronic conditions, and an emergency contact). A patient must hold a complete profile before the system will accept appointment bookings — `EnsureCompleteProfile()` is enforced at the booking stage.
+</Tip>
+
+---
+
+## Commands
+
+### CreatePatientProfile
+
+**Type:** `IRequest<Guid>`
+
+Creates a minimal patient profile for the primary account holder. The `RelationshipToUser` is automatically set to `PatientRelationship.Self`. Medical profile fields (blood type, emergency contact) are left unset and must be filled in later via `UpdatePatientProfile`.
+
+```csharp
+public sealed record CreatePatientProfileCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The user account that owns this profile. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="FirstName" type="string" required>
+  Given name. Must be between `PersonName.MinimumLength` and `PersonName.MaximumLength` characters.
+</ParamField>
+
+<ParamField body="LastName" type="string" required>
+  Family name. Same length constraints as `FirstName`.
+</ParamField>
+
+<ParamField body="DateOfBirth" type="DateOnly" required>
+  Must not be in the future (validated against `TimeProvider.GetUtcNow()`).
+</ParamField>
+
+**Returns:** The newly created `Patient.Id` as a `Guid`.
+
+---
+
+### CreateCompletePatientProfile
+
+**Type:** `IRequest<Guid>`
+
+Creates a fully populated patient profile for the primary account holder in one operation. Includes all the fields from `CreatePatientProfile` plus the medical profile and emergency contact, making the patient immediately eligible for booking appointments.
+
+```csharp
+public sealed record CreateCompletePatientProfileCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    string BloodType,
+    string Allergies,
+    string ChronicConditions,
+    string EmergencyContactName,
+    string EmergencyContactPhone
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The user account that owns this profile. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="FirstName" type="string" required>
+  Given name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="LastName" type="string" required>
+  Family name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="DateOfBirth" type="DateOnly" required>
+  Must not be in the future.
+</ParamField>
+
+<ParamField body="BloodType" type="string" required>
+  The patient's blood type (e.g. `"O+"`, `"AB-"`). Must not be empty.
+</ParamField>
+
+<ParamField body="Allergies" type="string">
+  Free-text list of known allergies. May be empty.
+</ParamField>
+
+<ParamField body="ChronicConditions" type="string">
+  Free-text list of chronic conditions. May be empty.
+</ParamField>
+
+<ParamField body="EmergencyContactName" type="string" required>
+  Full name of the emergency contact. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="EmergencyContactPhone" type="string" required>
+  Phone number of the emergency contact. Must be between `PhoneNumber.MinimumLength` and `PhoneNumber.MaximumLength` characters.
+</ParamField>
+
+**Returns:** The newly created `Patient.Id` as a `Guid`.
+
+---
+
+### AddFamilyMember
+
+**Type:** `IRequest<Guid>`
+
+Adds a basic-profile dependent (family member) to an existing user account. The relationship must not be `Self` — using `PatientRelationship.Self` is rejected with `DomainErrors.Patient.CannotBeSelf`.
+
+```csharp
+public sealed record AddFamilyMemberCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    PatientRelationship Relationship
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The owning user account. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="FirstName" type="string" required>
+  Given name of the family member. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="LastName" type="string" required>
+  Family name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="DateOfBirth" type="DateOnly" required>
+  Must not be in the future.
+</ParamField>
+
+<ParamField body="Relationship" type="PatientRelationship" required>
+  Enum value representing the relationship to the user. Must be a defined enum member and must not be `Self`. Valid values: `Child (1)`, `Spouse (2)`, `Parent (3)`, `Sibling (4)`, `Other (5)`.
+</ParamField>
+
+**Returns:** The newly created `Patient.Id` as a `Guid`.
+
+---
+
+### AddCompleteFamilyMember
+
+**Type:** `IRequest<Guid>`
+
+Adds a fully populated dependent profile to a user account in one step, including medical profile and emergency contact details.
+
+```csharp
+public sealed record AddCompleteFamilyMemberCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    string BloodType,
+    string Allergies,
+    string ChronicConditions,
+    string EmergencyContactName,
+    string EmergencyContactPhone,
+    PatientRelationship Relationship
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The owning user account. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="FirstName" type="string" required>
+  Given name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="LastName" type="string" required>
+  Family name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="DateOfBirth" type="DateOnly" required>
+  Must not be in the future.
+</ParamField>
+
+<ParamField body="BloodType" type="string" required>
+  Blood type string (e.g. `"B+"`). Must not be empty.
+</ParamField>
+
+<ParamField body="Allergies" type="string">
+  Free-text allergies. May be empty.
+</ParamField>
+
+<ParamField body="ChronicConditions" type="string">
+  Free-text chronic conditions. May be empty.
+</ParamField>
+
+<ParamField body="EmergencyContactName" type="string" required>
+  Full name of emergency contact. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="EmergencyContactPhone" type="string" required>
+  Phone of emergency contact. Must satisfy `PhoneNumber` length constraints.
+</ParamField>
+
+<ParamField body="Relationship" type="PatientRelationship" required>
+  Relationship to the user. Must be a valid enum member (`Child`, `Spouse`, `Parent`, `Sibling`, or `Other`).
+</ParamField>
+
+**Returns:** The newly created `Patient.Id` as a `Guid`.
+
+---
+
+### UpdatePatientProfile
+
+**Type:** `IRequest` (returns `Unit`)
+
+Updates the medical profile and emergency contact for an existing patient. This is the primary way to upgrade a basic profile to a complete one after creation.
+
+```csharp
+public sealed record UpdatePatientProfileCommand(
+    Guid PatientId,
+    string BloodType,
+    string Allergies,
+    string ChronicConditions,
+    string EmergencyContactName,
+    string EmergencyContactPhone
+) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="PatientId" type="Guid" required>
+  ID of the patient profile to update. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="BloodType" type="string" required>
+  Blood type string. Must not be empty.
+</ParamField>
+
+<ParamField body="Allergies" type="string">
+  Free-text allergies. May be empty.
+</ParamField>
+
+<ParamField body="ChronicConditions" type="string">
+  Free-text chronic conditions. May be empty.
+</ParamField>
+
+<ParamField body="EmergencyContactName" type="string" required>
+  Emergency contact full name. Must satisfy `PersonName` length constraints.
+</ParamField>
+
+<ParamField body="EmergencyContactPhone" type="string" required>
+  Emergency contact phone number. Must satisfy `PhoneNumber` length constraints.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+### RemoveFamilyMember
+
+**Type:** `IRequest` (returns `Unit`)
+
+Soft-deletes a family-member patient profile. The `UserId` must match the `Patient.UserId` (the initiator must own the profile). Attempting to remove a `Self` profile via this command is rejected with `DomainErrors.Patient.CannotRemovePrimaryUser`.
+
+```csharp
+public sealed record RemoveFamilyMemberCommand(Guid PatientId, Guid UserId) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="PatientId" type="Guid" required>
+  ID of the family-member profile to remove.
+</ParamField>
+
+<ParamField body="UserId" type="Guid" required>
+  ID of the initiating user. Must match the profile's owner — enforced in the domain entity.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+### ClosePatientAccount
+
+**Type:** `IRequest` (returns `Unit`)
+
+Soft-deletes all patient profiles belonging to a user account. Only callable on the primary (`Self`) profile; the domain enforces that the patient has no pending or active future appointments before proceeding.
+
+```csharp
+public sealed record ClosePatientAccountCommand(Guid UserId) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The user account to close. All linked patient profiles are soft-deleted. Throws `DomainValidationException` with `CannotCloseAccountWithPendingAppointments` if active future appointments exist.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+## Queries
+
+### GetPatientById
+
+**Type:** `IRequest<PatientDto>`
+
+Fetches a single patient profile by primary key.
+
+```csharp
+public sealed record GetPatientByIdQuery(Guid PatientId) : IRequest<PatientDto>;
+```
+
+#### Parameters
+
+<ParamField query="PatientId" type="Guid" required>
+  The primary key of the patient profile to retrieve.
+</ParamField>
+
+**Returns:** A `PatientDto` or throws `EntityNotFoundException`.
+
+---
+
+### GetPatientsByUserId
+
+**Type:** `IRequest<IReadOnlyList<PatientDto>>`
+
+Returns all patient profiles (self + family members) associated with a user account.
+
+```csharp
+public sealed record GetPatientsByUserIdQuery(Guid UserId)
+    : IRequest<IReadOnlyList<PatientDto>>;
+```
+
+#### Parameters
+
+<ParamField query="UserId" type="Guid" required>
+  The user account to query. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A read-only list of `PatientDto` records (may be empty if the user has no profiles).
+
+---
+
+## Response Shape
+
+### PatientDto
+
+```csharp
+public sealed record PatientDto(
+    Guid Id,
+    Guid UserId,
+    string FullName,
+    PatientRelationship RelationshipToUser,
+    DateOnly DateOfBirth,
+    string? BloodType,
+    string? Allergies,
+    string? ChronicConditions,
+    string? EmergencyContactName,
+    string? EmergencyContactPhone
+);
+```
+
+<ResponseField name="Id" type="Guid">
+  The unique identifier of the patient profile.
+</ResponseField>
+
+<ResponseField name="UserId" type="Guid">
+  The identifier of the user account that owns this patient profile.
+</ResponseField>
+
+<ResponseField name="FullName" type="string">
+  The patient's full name as a single string.
+</ResponseField>
+
+<ResponseField name="RelationshipToUser" type="PatientRelationship">
+  Enum describing this patient's relationship to the account holder. `Self=0`, `Child=1`, `Spouse=2`, `Parent=3`, `Sibling=4`, `Other=5`.
+</ResponseField>
+
+<ResponseField name="DateOfBirth" type="DateOnly">
+  The patient's date of birth.
+</ResponseField>
+
+<ResponseField name="BloodType" type="string | null">
+  Blood type string (e.g. `"A+"`). `null` for basic (incomplete) profiles.
+</ResponseField>
+
+<ResponseField name="Allergies" type="string | null">
+  Free-text allergies. `null` or empty for basic profiles.
+</ResponseField>
+
+<ResponseField name="ChronicConditions" type="string | null">
+  Free-text chronic conditions. `null` or empty for basic profiles.
+</ResponseField>
+
+<ResponseField name="EmergencyContactName" type="string | null">
+  Emergency contact name. `null` for basic profiles.
+</ResponseField>
+
+<ResponseField name="EmergencyContactPhone" type="string | null">
+  Emergency contact phone. `null` for basic profiles.
+</ResponseField>
+
+---
+
+## PatientRelationship Enum
+
+```csharp
+public enum PatientRelationship
+{
+    Self    = 0,
+    Child   = 1,
+    Spouse  = 2,
+    Parent  = 3,
+    Sibling = 4,
+    Other   = 5,
+}
+```

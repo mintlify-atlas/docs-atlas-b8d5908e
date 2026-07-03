@@ -1,0 +1,132 @@
+{
+  "projectType": "saas",
+  "projectName": "ClinicFlow",
+  "projectDescription": "A .NET clinic management system built with Clean Architecture, DDD, and CQRS that handles appointment scheduling, doctor management, patient records, penalty enforcement, and email notifications.",
+  "theme": "luma",
+  "primaryColor": "#2563EB",
+  "lightColor": "#EFF6FF",
+  "darkColor": "#1E3A8A",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/domain-model",
+              "concepts/cqrs-and-mediatr",
+              "concepts/scheduling-rules",
+              "concepts/penalty-system"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/appointments",
+              "features/scheduling",
+              "features/patients",
+              "features/doctors",
+              "features/medical-records",
+              "features/clinical-forms",
+              "features/users-and-auth"
+            ]
+          },
+          {
+            "group": "Configuration & Deployment",
+            "pages": [
+              "deployment/local-setup",
+              "deployment/database",
+              "deployment/email-and-integrations"
+            ]
+          },
+          {
+            "group": "Development Guide",
+            "pages": [
+              "development/testing",
+              "development/error-handling",
+              "development/extending"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Users & Authentication",
+            "pages": [
+              "api/users",
+              "api/auth"
+            ]
+          },
+          {
+            "group": "Appointments",
+            "pages": [
+              "api/appointments",
+              "api/appointment-types"
+            ]
+          },
+          {
+            "group": "Clinic Management",
+            "pages": [
+              "api/doctors",
+              "api/patients",
+              "api/schedules",
+              "api/medical-specialties"
+            ]
+          },
+          {
+            "group": "Records & Compliance",
+            "pages": [
+              "api/medical-records",
+              "api/penalties",
+              "api/clinical-form-templates"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Role-based appointment scheduling (Patient, Doctor, Staff) with actor-specific business rules",
+    "Automated penalty system with progressive warnings and temporary booking blocks",
+    "Doctor schedule management with weekly recurring availability slots",
+    "Medical records with dynamic clinical form templates per appointment type",
+    "Specialty-restricted appointment types with age eligibility policies",
+    "Doctor suspension workflow with automatic appointment reassignment queue",
+    "JWT authentication with phone verification and account lockout protection",
+    "Email notifications for password reset flows",
+    "Clean Architecture with DDD aggregates, value objects, and domain events",
+    "CQRS via MediatR with FluentValidation pipeline behaviors",
+    "PostgreSQL persistence via EF Core with soft-delete global query filters"
+  ],
+  "publicApiSurface": [
+    "RegisterUser / RegisterDoctorUser / RegisterAdminUser / RegisterReceptionistUser commands",
+    "LoginUser / LogoutUser / ChangePassword / RequestPasswordReset / ResetPassword commands",
+    "ScheduleByPatient / ScheduleByDoctor / ScheduleByStaff commands",
+    "RescheduleByPatient / RescheduleByDoctor / RescheduleByStaff commands",
+    "CancelAppointmentByPatient / CancelAppointmentByDoctor / CancelAppointmentByStaff commands",
+    "CheckInAppointmentByStaff / StartAppointmentByDoctor / MarkAppointmentAsNoShow commands",
+    "ReassignAppointment / CleanExpiredDisplacedAppointments commands",
+    "CreateDoctorProfile / SuspendDoctorProfile / ReactivateDoctorProfile commands",
+    "CreatePatientProfile / AddFamilyMember / ClosePatientAccount commands",
+    "CreateSchedule / SetupWeeklySchedule / DeactivateSchedule commands",
+    "CreateMedicalSpecialty / DeactivateMedicalSpecialty commands",
+    "CreateAppointmentType / RestrictAppointmentTypeToSpecialties / ChangeAppointmentTypeAgePolicy commands",
+    "AddClinicalDetailToMedicalRecord / CompleteMedicalEncounter commands",
+    "BlockPatient / RemovePenalty commands",
+    "CreateClinicalFormTemplate / UpdateClinicalFormTemplate commands",
+    "IAppointmentRepository / IDoctorRepository / IPatientRepository / IScheduleRepository interfaces",
+    "IRegionalSchedulingService / IPasswordHasherService / IPhoneVerificationService interfaces",
+    "AppointmentSchedulingService / AppointmentCancellationService / PatientPenaltyService domain services"
+  ]
+}

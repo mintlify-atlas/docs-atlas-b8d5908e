@@ -1,0 +1,232 @@
+---
+title: "Medical Specialty Commands and Queries Reference"
+sidebarTitle: "Specialties"
+description: "Reference for creating, updating, and toggling medical specialties, including cancellation limit policies and typical encounter duration configuration."
+---
+
+The Medical Specialties module manages the catalogue of clinical disciplines the clinic offers (e.g. Cardiology, Dentistry, General Practice). Each specialty carries two domain-level policy values: a **typical encounter duration** used as a default when creating appointment types, and a **cancellation limit** that specifies the minimum advance-notice window within which patients can cancel without incurring a penalty. All commands are validated by FluentValidation before reaching the handler.
+
+---
+
+## CancellationLimit Explained
+
+`MinCancellationHours` defines how many hours before an appointment a patient must cancel to avoid triggering an automatic penalty. Cancellations made within this window are treated as late cancellations by the penalty engine. The allowed values are constrained to `CancellationLimit.AllowedHours` — a fixed set defined in the domain value object. Providing a value outside that set causes the validator to reject the command with `DomainErrors.MedicalSpecialty.InvalidCancellationLimit`.
+
+---
+
+## Commands
+
+### CreateMedicalSpecialty
+
+**Type:** `IRequest<Guid>`
+
+Creates a new active medical specialty. `TypicalDurationMinutes` is validated against `EncounterDuration.IsValid`; `MinCancellationHours` must be a member of `CancellationLimit.AllowedHours`. Both constraints are enforced in the FluentValidation validator as well as in the domain entity factory method.
+
+```csharp
+public sealed record CreateMedicalSpecialtyCommand(
+    string Name,
+    string Description,
+    int TypicalDurationMinutes,
+    int MinCancellationHours
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="Name" type="string" required>
+  Display name of the specialty (e.g. `"Cardiology"`). Must not be empty.
+</ParamField>
+
+<ParamField body="Description" type="string" required>
+  Brief description of the specialty's scope. Must not be empty.
+</ParamField>
+
+<ParamField body="TypicalDurationMinutes" type="int" required>
+  Indicative appointment length in minutes. Must pass `EncounterDuration.IsValid` — invalid durations are rejected with `DomainErrors.MedicalSpecialty.InvalidEncounterDuration`. Used as a suggested default for appointment type definitions; does not directly drive scheduling.
+</ParamField>
+
+<ParamField body="MinCancellationHours" type="int" required>
+  Minimum hours of advance notice required for penalty-free cancellation. Must be a value present in `CancellationLimit.AllowedHours`. Rejected with `DomainErrors.MedicalSpecialty.InvalidCancellationLimit` otherwise.
+</ParamField>
+
+**Returns:** The newly created `MedicalSpecialty.Id` as a `Guid`.
+
+---
+
+### UpdateMedicalSpecialty
+
+**Type:** `IRequest` (returns `Unit`)
+
+Updates all mutable fields of an existing specialty. Applies the same `EncounterDuration` and `CancellationLimit` validation as `CreateMedicalSpecialty`.
+
+```csharp
+public sealed record UpdateMedicalSpecialtyCommand(
+    Guid SpecialtyId,
+    string Name,
+    string Description,
+    int TypicalDurationMinutes,
+    int MinCancellationHours
+) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="SpecialtyId" type="Guid" required>
+  Primary key of the specialty to update. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="Name" type="string" required>
+  Replacement display name. Must not be empty.
+</ParamField>
+
+<ParamField body="Description" type="string" required>
+  Replacement description. Must not be empty.
+</ParamField>
+
+<ParamField body="TypicalDurationMinutes" type="int" required>
+  New typical duration. Must pass `EncounterDuration.IsValid`.
+</ParamField>
+
+<ParamField body="MinCancellationHours" type="int" required>
+  New cancellation notice window. Must be a value in `CancellationLimit.AllowedHours`.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+### DeactivateMedicalSpecialty
+
+**Type:** `IRequest` (returns `Unit`)
+
+Soft-deletes a specialty. The domain entity checks two preconditions before marking it deleted: the specialty must not already be inactive (`DomainErrors.MedicalSpecialty.AlreadyInactive`), and it must have no active doctors assigned to it (`DomainErrors.MedicalSpecialty.HasActiveDoctors`). These checks are enforced in `MedicalSpecialty.Deactivate(bool hasActiveDoctors)`.
+
+```csharp
+public sealed record DeactivateMedicalSpecialtyCommand(Guid SpecialtyId) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="SpecialtyId" type="Guid" required>
+  The specialty to deactivate. Throws `BusinessRuleValidationException` if there are still active doctors assigned to this specialty.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+### ReactivateMedicalSpecialty
+
+**Type:** `IRequest` (returns `Unit`)
+
+Restores a previously deactivated (soft-deleted) specialty. The domain entity throws `BusinessRuleValidationException` with `DomainErrors.MedicalSpecialty.AlreadyActive` if the specialty is not currently inactive.
+
+```csharp
+public sealed record ReactivateMedicalSpecialtyCommand(Guid SpecialtyId) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="SpecialtyId" type="Guid" required>
+  The specialty to reactivate. Must currently be in a soft-deleted state.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+## Queries
+
+### GetMedicalSpecialtyById
+
+**Type:** `IRequest<MedicalSpecialtyDto>`
+
+Fetches a single specialty — active or inactive — by its primary key.
+
+```csharp
+public sealed record GetMedicalSpecialtyByIdQuery(Guid MedicalSpecialtyId)
+    : IRequest<MedicalSpecialtyDto>;
+```
+
+#### Parameters
+
+<ParamField query="MedicalSpecialtyId" type="Guid" required>
+  The primary key of the specialty to retrieve. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A `MedicalSpecialtyDto` or throws `EntityNotFoundException`.
+
+---
+
+### GetActiveMedicalSpecialties
+
+**Type:** `IRequest<IReadOnlyList<MedicalSpecialtyDto>>`
+
+Returns all specialties that are currently active (not soft-deleted). Used to populate lists in appointment booking flows.
+
+```csharp
+public sealed record GetActiveMedicalSpecialtiesQuery
+    : IRequest<IReadOnlyList<MedicalSpecialtyDto>>;
+```
+
+This query has no parameters. No validator is registered for it.
+
+**Returns:** A read-only list of active `MedicalSpecialtyDto` records.
+
+---
+
+### GetAllMedicalSpecialties
+
+**Type:** `IRequest<IReadOnlyList<MedicalSpecialtyDto>>`
+
+Returns all specialties including soft-deleted ones. Intended for administrative views where the full catalogue history is needed.
+
+```csharp
+public sealed record GetAllMedicalSpecialtiesQuery
+    : IRequest<IReadOnlyList<MedicalSpecialtyDto>>;
+```
+
+This query has no parameters. No validator is registered for it.
+
+**Returns:** A read-only list of all `MedicalSpecialtyDto` records (active + inactive).
+
+---
+
+## Response Shape
+
+### MedicalSpecialtyDto
+
+```csharp
+public sealed record MedicalSpecialtyDto(
+    Guid Id,
+    string Name,
+    string Description,
+    int TypicalDurationMinutes,
+    int MinCancellationHours,
+    bool IsDeleted
+);
+```
+
+<ResponseField name="Id" type="Guid">
+  The unique identifier of the specialty.
+</ResponseField>
+
+<ResponseField name="Name" type="string">
+  The display name of the specialty.
+</ResponseField>
+
+<ResponseField name="Description" type="string">
+  A brief description of the specialty's clinical scope.
+</ResponseField>
+
+<ResponseField name="TypicalDurationMinutes" type="int">
+  The indicative appointment length in minutes. Used as a suggested default when defining appointment types for this specialty.
+</ResponseField>
+
+<ResponseField name="MinCancellationHours" type="int">
+  The minimum hours of advance notice required for a penalty-free cancellation. Cancellations within this window may trigger an automatic `Warning` or `TemporaryBlock` penalty.
+</ResponseField>
+
+<ResponseField name="IsDeleted" type="bool">
+  `true` if the specialty has been deactivated (soft-deleted); `false` if it is currently active.
+</ResponseField>

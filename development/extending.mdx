@@ -1,0 +1,317 @@
+---
+title: "Extending ClinicFlow: Adding Commands, Queries, and Entities"
+sidebarTitle: "Extending"
+description: "How to add new CQRS commands, queries, domain events, repositories, and entities to ClinicFlow following its clean-architecture and DDD conventions."
+---
+
+ClinicFlow is designed to grow through a small number of repeatable extension patterns. Whether you are adding a new business operation, exposing existing data through a query, or modelling a new domain concept, the same conventions apply throughout. This page walks through each pattern with real code examples drawn from the existing codebase.
+
+<Tip>
+  Follow the existing naming and folder conventions exactly. Each command lives in its own sub-directory named after the operation (e.g., `AppointmentTypes/Commands/AddAllowedSpecialtyToAppointmentType/`) and contains exactly three files: the command record, the handler, and the validator. Keeping them co-located makes discovery trivial and enforces a consistent "one responsibility per folder" layout.
+</Tip>
+
+---
+
+## Adding a New Command
+
+A CQRS command represents an operation that changes state. The Application layer pattern consists of three co-located classes: the **command record**, the **handler**, and the **validator**.
+
+<Steps>
+
+### Define the command record
+
+Create a `sealed record` implementing `IRequest` (for void commands) or `IRequest<TResponse>` (for commands that return a value). Place it in a new sub-directory under the relevant feature folder inside `ClinicFlow.Application`:
+
+```csharp
+// ClinicFlow.Application/AppointmentTypes/Commands/AddAllowedSpecialtyToAppointmentType/
+// AddAllowedSpecialtyToAppointmentTypeCommand.cs
+
+using MediatR;
+
+namespace ClinicFlow.Application.AppointmentTypes.Commands.AddAllowedSpecialtyToAppointmentType;
+
+public sealed record AddAllowedSpecialtyToAppointmentTypeCommand(
+    Guid AppointmentTypeId,
+    Guid SpecialtyId
+) : IRequest;
+```
+
+### Implement the command handler
+
+Create a `sealed class` implementing `IRequestHandler<TCommand>` (or `IRequestHandler<TCommand, TResponse>`). Inject dependencies through the primary constructor — MediatR registers handlers automatically via `AddMediatR(cfg => cfg.RegisterServicesFromAssembly(...))`.
+
+```csharp
+// AddAllowedSpecialtyToAppointmentTypeCommandHandler.cs
+
+using ClinicFlow.Domain.Common;
+using ClinicFlow.Domain.Entities;
+using ClinicFlow.Domain.Exceptions.Base;
+using ClinicFlow.Domain.Interfaces;
+using ClinicFlow.Domain.Interfaces.Repositories;
+using MediatR;
+
+namespace ClinicFlow.Application.AppointmentTypes.Commands.AddAllowedSpecialtyToAppointmentType;
+
+public sealed class AddAllowedSpecialtyToAppointmentTypeCommandHandler(
+    IAppointmentTypeDefinitionRepository appointmentTypeRepository,
+    IUnitOfWork unitOfWork
+) : IRequestHandler<AddAllowedSpecialtyToAppointmentTypeCommand>
+{
+    public async Task Handle(
+        AddAllowedSpecialtyToAppointmentTypeCommand request,
+        CancellationToken cancellationToken
+    )
+    {
+        var appointmentType =
+            await appointmentTypeRepository.GetByIdAsync(
+                request.AppointmentTypeId,
+                cancellationToken
+            )
+            ?? throw new EntityNotFoundException(
+                DomainErrors.General.NotFound,
+                nameof(AppointmentTypeDefinition),
+                request.AppointmentTypeId
+            );
+
+        appointmentType.AddAllowedSpecialty(request.SpecialtyId);
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+}
+```
+
+### Add a FluentValidation validator
+
+Create a class inheriting `AbstractValidator<TCommand>`. The `ValidationBehavior<,>` MediatR pipeline behaviour automatically discovers and runs all validators registered in the Application assembly before the handler executes.
+
+```csharp
+// AddAllowedSpecialtyToAppointmentTypeCommandValidator.cs
+
+using ClinicFlow.Domain.Common;
+using FluentValidation;
+
+namespace ClinicFlow.Application.AppointmentTypes.Commands.AddAllowedSpecialtyToAppointmentType;
+
+public sealed class AddAllowedSpecialtyToAppointmentTypeCommandValidator
+    : AbstractValidator<AddAllowedSpecialtyToAppointmentTypeCommand>
+{
+    public AddAllowedSpecialtyToAppointmentTypeCommandValidator()
+    {
+        RuleFor(x => x.AppointmentTypeId)
+            .NotEmpty()
+            .WithMessage(DomainErrors.Validation.InvalidValue);
+
+        RuleFor(x => x.SpecialtyId)
+            .NotEmpty()
+            .WithMessage(DomainErrors.Validation.InvalidValue);
+    }
+}
+```
+
+### Register in DI (automatic)
+
+No manual registration is needed. `AddApplicationServices()` in `ClinicFlow.Application/DependencyInjection.cs` calls:
+
+```csharp
+services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
+
+services.AddMediatR(cfg =>
+{
+    cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly());
+    cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
+});
+```
+
+Any `IRequestHandler<,>` and `AbstractValidator<>` classes in the Application assembly are picked up automatically.
+
+</Steps>
+
+---
+
+## Adding a New Query
+
+Queries follow the same three-file pattern but return a response object instead of `Unit`. They must not modify state.
+
+```csharp
+// ClinicFlow.Application/AppointmentTypes/Queries/GetAppointmentTypeById/
+// GetAppointmentTypeByIdQuery.cs
+
+using MediatR;
+
+public sealed record GetAppointmentTypeByIdQuery(Guid Id) : IRequest<AppointmentTypeDto>;
+```
+
+```csharp
+// GetAppointmentTypeByIdQueryHandler.cs
+
+public sealed class GetAppointmentTypeByIdQueryHandler(
+    IAppointmentTypeDefinitionRepository repository
+) : IRequestHandler<GetAppointmentTypeByIdQuery, AppointmentTypeDto>
+{
+    public async Task<AppointmentTypeDto> Handle(
+        GetAppointmentTypeByIdQuery request,
+        CancellationToken cancellationToken
+    )
+    {
+        var entity = await repository.GetByIdAsync(request.Id, cancellationToken)
+            ?? throw new EntityNotFoundException(
+                DomainErrors.General.NotFound,
+                nameof(AppointmentTypeDefinition),
+                request.Id
+            );
+
+        return new AppointmentTypeDto(entity.Id, entity.Name, entity.IsActive);
+    }
+}
+```
+
+For simple queries, a validator that guards against an empty `Guid` is still worth adding — it provides a clear 400 response before hitting the database.
+
+---
+
+## Implementing a New Repository
+
+Repositories are defined as interfaces in the Domain layer and implemented in the Infrastructure layer. The existing repository contracts live in `ClinicFlow.Domain/Interfaces/Repositories/`.
+
+### Step 1 — Define the interface in Domain
+
+```csharp
+// ClinicFlow.Domain/Interfaces/Repositories/IMyEntityRepository.cs
+
+namespace ClinicFlow.Domain.Interfaces.Repositories;
+
+public interface IMyEntityRepository
+{
+    Task<MyEntity?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task CreateAsync(MyEntity entity, CancellationToken cancellationToken = default);
+}
+```
+
+### Step 2 — Implement in Infrastructure
+
+```csharp
+// ClinicFlow.Infrastructure/Persistence/Repositories/MyEntityRepository.cs
+
+using ClinicFlow.Domain.Entities;
+using ClinicFlow.Domain.Interfaces.Repositories;
+using Microsoft.EntityFrameworkCore;
+
+namespace ClinicFlow.Infrastructure.Persistence.Repositories;
+
+internal sealed class MyEntityRepository(ApplicationDbContext context)
+    : IMyEntityRepository
+{
+    public Task<MyEntity?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+        context.Set<MyEntity>().FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+
+    public async Task CreateAsync(MyEntity entity, CancellationToken cancellationToken = default) =>
+        await context.Set<MyEntity>().AddAsync(entity, cancellationToken);
+}
+```
+
+### Step 3 — Register in DI
+
+Add the registration to `ClinicFlow.Infrastructure/DependencyInjection.cs`:
+
+```csharp
+services.AddScoped<IMyEntityRepository, MyEntityRepository>();
+```
+
+---
+
+## Adding a Domain Event
+
+Domain events allow entities to signal that something meaningful happened without coupling them to the downstream side effects.
+
+### Step 1 — Define the event record
+
+Domain event records live in `ClinicFlow.Domain/<Feature>/Events/`:
+
+```csharp
+// ClinicFlow.Domain/AppointmentTypes/Events/AppointmentTypeCreatedEvent.cs
+
+using ClinicFlow.Domain.Common;
+
+public sealed record AppointmentTypeCreatedEvent(Guid AppointmentTypeId) : IDomainEvent;
+```
+
+### Step 2 — Raise the event from an entity
+
+Inside the aggregate root method that performs the operation, call `AddDomainEvent`:
+
+```csharp
+public static AppointmentTypeDefinition Create(/* ... */)
+{
+    var entity = new AppointmentTypeDefinition(/* ... */);
+    entity.AddDomainEvent(new AppointmentTypeCreatedEvent(entity.Id));
+    return entity;
+}
+```
+
+### Step 3 — Handle the event in Application
+
+Create a `INotificationHandler<TEvent>` in the Application layer. MediatR dispatches domain events via `IPublisher.Publish()` — typically invoked by an infrastructure interceptor or `SaveChanges` override:
+
+```csharp
+// ClinicFlow.Application/AppointmentTypes/Events/AppointmentTypeCreatedEventHandler.cs
+
+using MediatR;
+
+public sealed class AppointmentTypeCreatedEventHandler(IEmailService emailService)
+    : INotificationHandler<AppointmentTypeCreatedEvent>
+{
+    public Task Handle(
+        AppointmentTypeCreatedEvent notification,
+        CancellationToken cancellationToken
+    )
+    {
+        // Perform side effects: send notification, update read model, etc.
+        return Task.CompletedTask;
+    }
+}
+```
+
+---
+
+## Implementing IRegionalSchedulingService
+
+If your deployment region has specific appointment scheduling regulations (minimum lead times, specialty-level restrictions, age-based policies), implement `IRegionalSchedulingService` to enforce them:
+
+```csharp
+using ClinicFlow.Domain.Entities;
+using ClinicFlow.Domain.Interfaces.Services;
+using ClinicFlow.Domain.ValueObjects;
+
+public sealed class DefaultRegionalSchedulingService : IRegionalSchedulingService
+{
+    public SchedulingClearance EnforceSchedulingRegulations(
+        Doctor targetDoctor,
+        Patient targetPatient,
+        AppointmentTypeDefinition appointmentType
+    )
+    {
+        // No regional restrictions — always grant clearance.
+        return SchedulingClearance.Approved();
+    }
+}
+```
+
+For a region with custom rules, inject configuration or a rules engine into the constructor and evaluate the relevant conditions before returning the clearance result.
+
+Register in your host project:
+
+```csharp
+services.AddScoped<IRegionalSchedulingService, DefaultRegionalSchedulingService>();
+```
+
+---
+
+## Summary Checklist
+
+| Extension | Files to create | Registration |
+|---|---|---|
+| New command | `<Name>Command.cs`, `<Name>CommandHandler.cs`, `<Name>CommandValidator.cs` | Automatic (assembly scan) |
+| New query | `<Name>Query.cs`, `<Name>QueryHandler.cs`, optional `<Name>QueryValidator.cs` | Automatic |
+| New repository | `I<Name>Repository.cs` in Domain, `<Name>Repository.cs` in Infrastructure | Manual in `Infrastructure/DependencyInjection.cs` |
+| New domain event | `<Name>Event.cs` in Domain Events folder, `<Name>EventHandler.cs` in Application | Automatic (MediatR notification scan) |
+| New service interface | Interface in Domain or Application Interfaces, implementation in Infrastructure | Manual in host/Infrastructure DI |

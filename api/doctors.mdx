@@ -1,0 +1,311 @@
+---
+title: "Doctor Profile Commands and Queries Reference"
+sidebarTitle: "Doctors"
+description: "Complete reference for creating, updating, suspending, and querying doctor profiles in the ClinicFlow clinic management system."
+---
+
+The Doctors module exposes four commands and three queries built on MediatR's `IRequest<T>` contract. Each command is validated by a FluentValidation `AbstractValidator` before reaching the handler; invalid requests throw before any domain logic runs. Queries always return projection DTOs, never domain entities directly.
+
+---
+
+## Commands
+
+### CreateDoctorProfile
+
+**Type:** `IRequest<Guid>`
+
+Registers a new physician in the system under an existing user account and links the profile to a medical specialty. The handler calls `DoctorRegistrationService.Register` which enforces uniqueness of `LicenseNumber` across both active and soft-deleted records before persisting.
+
+```csharp
+public sealed record CreateDoctorProfileCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    string LicenseNumber,
+    Guid MedicalSpecialtyId,
+    string Biography,
+    int ConsultationRoomNumber,
+    string ConsultationRoomName,
+    int ConsultationRoomFloor
+) : IRequest<Guid>;
+```
+
+#### Parameters
+
+<ParamField body="UserId" type="Guid" required>
+  The identity of the application user account that will own this doctor profile. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="FirstName" type="string" required>
+  The doctor's given name. Combined with `LastName` to form the `PersonName` value object. Must satisfy `PersonName.MinimumLength` and `PersonName.MaximumLength`.
+</ParamField>
+
+<ParamField body="LastName" type="string" required>
+  The doctor's family name. Same length constraints as `FirstName`.
+</ParamField>
+
+<ParamField body="LicenseNumber" type="string" required>
+  The official medical licence number. Must be between `MedicalLicenseNumber.MinimumLength` and `MedicalLicenseNumber.MaximumLength` characters. Checked for global uniqueness (including soft-deleted profiles).
+</ParamField>
+
+<ParamField body="MedicalSpecialtyId" type="Guid" required>
+  Reference to an existing `MedicalSpecialty` record. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="Biography" type="string" required>
+  Free-text professional summary displayed on the doctor's public profile.
+</ParamField>
+
+<ParamField body="ConsultationRoomNumber" type="int" required>
+  Physical room number. Validated between `ConsultationRoom.MinimumNumber` and `ConsultationRoom.MaximumNumber`.
+</ParamField>
+
+<ParamField body="ConsultationRoomName" type="string" required>
+  Human-readable label for the consultation room (e.g. `"Room A"`). Must not be empty.
+</ParamField>
+
+<ParamField body="ConsultationRoomFloor" type="int" required>
+  Floor number of the consultation room. Validated between `ConsultationRoom.MinimumFloor` and `ConsultationRoom.MaximumFloor`.
+</ParamField>
+
+**Returns:** The newly created `Doctor.Id` as a `Guid`.
+
+---
+
+### UpdateDoctorProfile
+
+**Type:** `IRequest` (returns `Unit`)
+
+Updates the mutable portion of a doctor's profile — biography and consultation room details. Name, licence number, and specialty are immutable after creation. The handler retrieves the doctor by ID (throws `EntityNotFoundException` if not found) and calls `doctor.UpdateProfile`.
+
+```csharp
+public sealed record UpdateDoctorProfileCommand(
+    Guid DoctorId,
+    string Biography,
+    int ConsultationRoomNumber,
+    string ConsultationRoomName,
+    int ConsultationRoomFloor
+) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="DoctorId" type="Guid" required>
+  ID of the doctor profile to update. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField body="Biography" type="string" required>
+  Replacement biography text. No length restriction enforced at the application layer.
+</ParamField>
+
+<ParamField body="ConsultationRoomNumber" type="int" required>
+  New room number. Same bounds as `CreateDoctorProfile`.
+</ParamField>
+
+<ParamField body="ConsultationRoomName" type="string" required>
+  New room label. Must not be empty.
+</ParamField>
+
+<ParamField body="ConsultationRoomFloor" type="int" required>
+  New floor number. Same bounds as `CreateDoctorProfile`.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+### SuspendDoctorProfile
+
+**Type:** `IRequest` (returns `Unit`)
+
+Soft-deletes the doctor's profile via `doctor.Suspend()`. The domain entity raises a `DoctorSuspendedEvent` that is handled by two downstream event handlers after the save.
+
+```csharp
+public sealed record SuspendDoctorProfileCommand(Guid DoctorId) : IRequest;
+```
+
+<Warning>
+  **Automatic appointment displacement:** Publishing `DoctorSuspendedEvent` triggers `DoctorSuspendedEventHandler`, which marks all future scheduled appointments for that doctor as `RequiresReassignment`. A second handler, `DeactivateDoctorSchedulesEventHandler`, simultaneously deactivates all of the doctor's active schedule slots. Both side-effects run in separate transactions after the suspension is persisted.
+</Warning>
+
+#### Parameters
+
+<ParamField body="DoctorId" type="Guid" required>
+  ID of the doctor to suspend. Throws `EntityNotFoundException` if no active doctor is found. Throws `BusinessRuleValidationException` if the doctor is already suspended.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+**Domain event raised:** `DoctorSuspendedEvent(DoctorId)`
+
+---
+
+### ReactivateDoctorProfile
+
+**Type:** `IRequest` (returns `Unit`)
+
+Restores a previously suspended (soft-deleted) doctor. The handler looks up the doctor via `doctorRepository.GetByIdAsync`, constructs a new `ConsultationRoom` value object, then calls `doctor.Reactivate`. Throws `BusinessRuleValidationException` if the profile is already active.
+
+```csharp
+public sealed record ReactivateDoctorProfileCommand(
+    Guid DoctorId,
+    string Biography,
+    int ConsultationRoomNumber,
+    string ConsultationRoomName,
+    int ConsultationRoomFloor
+) : IRequest;
+```
+
+#### Parameters
+
+<ParamField body="DoctorId" type="Guid" required>
+  ID of the suspended doctor to reactivate.
+</ParamField>
+
+<ParamField body="Biography" type="string" required>
+  Updated biography to set on reactivation.
+</ParamField>
+
+<ParamField body="ConsultationRoomNumber" type="int" required>
+  Replacement room number. Same bounds as `CreateDoctorProfile`.
+</ParamField>
+
+<ParamField body="ConsultationRoomName" type="string" required>
+  Replacement room label. Must not be empty.
+</ParamField>
+
+<ParamField body="ConsultationRoomFloor" type="int" required>
+  Replacement floor number. Same bounds as `CreateDoctorProfile`.
+</ParamField>
+
+**Returns:** `Unit` (void).
+
+---
+
+## Queries
+
+### GetDoctorById
+
+**Type:** `IRequest<DoctorDto>`
+
+Fetches a single doctor profile by its primary key.
+
+```csharp
+public sealed record GetDoctorByIdQuery(Guid DoctorId) : IRequest<DoctorDto>;
+```
+
+#### Parameters
+
+<ParamField query="DoctorId" type="Guid" required>
+  The primary key of the doctor to retrieve. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A `DoctorDto` or throws `EntityNotFoundException` if no matching record exists.
+
+---
+
+### GetDoctorByUserId
+
+**Type:** `IRequest<DoctorDto>`
+
+Looks up the doctor profile associated with a specific user account.
+
+```csharp
+public sealed record GetDoctorByUserIdQuery(Guid UserId) : IRequest<DoctorDto>;
+```
+
+#### Parameters
+
+<ParamField query="UserId" type="Guid" required>
+  The user account identifier. Must be a non-empty GUID.
+</ParamField>
+
+**Returns:** A `DoctorDto` or throws `EntityNotFoundException` if no profile is linked to that user.
+
+---
+
+### GetDoctorsBySpecialtyId
+
+**Type:** `IRequest<PaginatedList<DoctorDto>>`
+
+Returns a paginated list of doctors belonging to a given medical specialty. Only active (non-suspended) doctors are included.
+
+```csharp
+public sealed record GetDoctorsBySpecialtyIdQuery(
+    Guid SpecialtyId,
+    int PageNumber,
+    int PageSize
+) : IRequest<PaginatedList<DoctorDto>>;
+```
+
+#### Parameters
+
+<ParamField query="SpecialtyId" type="Guid" required>
+  The specialty to filter by. Must be a non-empty GUID.
+</ParamField>
+
+<ParamField query="PageNumber" type="int" required>
+  1-based page index. Must be ≥ 1.
+</ParamField>
+
+<ParamField query="PageSize" type="int" required>
+  Number of results per page. Must be between 1 and 100 (inclusive).
+</ParamField>
+
+**Returns:** A `PaginatedList<DoctorDto>` containing the matching doctors for the requested page.
+
+---
+
+## Response Shape
+
+### DoctorDto
+
+```csharp
+public sealed record DoctorDto(
+    Guid Id,
+    Guid UserId,
+    string FullName,
+    Guid MedicalSpecialtyId,
+    string LicenseNumber,
+    string Biography,
+    int ConsultationRoomNumber,
+    string ConsultationRoomName,
+    int ConsultationRoomFloor
+);
+```
+
+<ResponseField name="Id" type="Guid">
+  The unique identifier of the doctor profile.
+</ResponseField>
+
+<ResponseField name="UserId" type="Guid">
+  The identity of the user account linked to this profile.
+</ResponseField>
+
+<ResponseField name="FullName" type="string">
+  The doctor's full name as a single formatted string (e.g. `"Dr. Jane Smith"`).
+</ResponseField>
+
+<ResponseField name="MedicalSpecialtyId" type="Guid">
+  Foreign key to the associated `MedicalSpecialty`.
+</ResponseField>
+
+<ResponseField name="LicenseNumber" type="string">
+  The doctor's official medical licence number.
+</ResponseField>
+
+<ResponseField name="Biography" type="string">
+  The doctor's professional biography.
+</ResponseField>
+
+<ResponseField name="ConsultationRoomNumber" type="int">
+  The room number assigned to the doctor's consultation space.
+</ResponseField>
+
+<ResponseField name="ConsultationRoomName" type="string">
+  The label of the consultation room.
+</ResponseField>
+
+<ResponseField name="ConsultationRoomFloor" type="int">
+  The floor on which the consultation room is located.
+</ResponseField>
