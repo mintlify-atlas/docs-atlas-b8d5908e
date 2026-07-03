@@ -1,7 +1,7 @@
 ---
-title: "Doctor Profile Commands and Queries Reference"
+title: "Doctor Profile Commands and Queries — ClinicFlow API"
 sidebarTitle: "Doctors"
-description: "Complete reference for creating, updating, suspending, and querying doctor profiles in the ClinicFlow clinic management system."
+description: "Complete CQRS reference for creating, updating, suspending, and querying doctor profiles in the ClinicFlow clinic management system."
 ---
 
 The Doctors module exposes four commands and three queries built on MediatR's `IRequest<T>` contract. Each command is validated by a FluentValidation `AbstractValidator` before reaching the handler; invalid requests throw before any domain logic runs. Queries always return projection DTOs, never domain entities directly.

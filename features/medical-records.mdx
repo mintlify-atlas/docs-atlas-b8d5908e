@@ -6,7 +6,7 @@ description: "Learn how ClinicFlow creates immutable medical records, validates 
 
 A `MedicalRecord` is the permanent, structured output of a clinical encounter. It ties together the patient, the attending doctor, and the appointment, and it holds an ordered collection of `IClinicalDetailRecord` entries — each a JSON payload validated against a `ClinicalFormTemplate` schema. Records are created and completed atomically through `MedicalEncounterService`, which also advances the appointment lifecycle.
 
-## The MedicalRecord entity
+## The MedicalRecord Entity
 
 ```csharp
 public class MedicalRecord : BaseEntity
@@ -32,7 +32,7 @@ public class MedicalRecord : BaseEntity
 | `ChiefComplaint` | `string` | Required; patient-reported chief symptom |
 | `ClinicalDetails` | `IReadOnlyCollection<IClinicalDetailRecord>` | Structured form data collected during the encounter |
 
-### AddClinicalDetail uniqueness check
+### AddClinicalDetail Uniqueness Check
 
 `MedicalRecord.AddClinicalDetail` enforces that each `TemplateCode` appears at most once in the record. Attempting to add a second entry with the same code throws `DetailAlreadyExists`:
 
@@ -48,7 +48,7 @@ internal void AddClinicalDetail(IClinicalDetailRecord detail)
 
 `MedicalRecord.Create` is `internal` — the only authorised caller is `MedicalEncounterService.InitiateMedicalRecord`.
 
-## Dynamic clinical detail pattern
+## Dynamic Clinical Detail Pattern
 
 Clinical details use a two-type pattern: a domain interface that describes the contract, and a concrete EF Core–mapped entity that stores it.
 
@@ -84,11 +84,11 @@ At encounter time, each `DynamicClinicalDetail` is validated against the `JsonSc
 
 ## MedicalEncounterService
 
-`MedicalEncounterService` is the domain service that orchestrates the entire encounter lifecycle. It has two entry points:
+`MedicalEncounterService` is the domain service that orchestrates the entire encounter lifecycle. It is an instance service (not static) that accepts `IEnumerable<IMedicalRecordValidationPolicy>` and `IJsonSchemaValidator` through constructor injection. It exposes three entry points:
 
 <Steps>
   <Step title="InitiateMedicalRecord (static)">
-    Creates a `MedicalRecord` shell from an in-progress appointment. Throws `AppointmentNotInProgress` if the appointment is not in the correct lifecycle state.
+    Creates a `MedicalRecord` shell from an in-progress appointment. Throws `AppointmentNotInProgress` if the appointment is not in `InProgress` status.
 
     ```csharp
     public static MedicalRecord InitiateMedicalRecord(
@@ -121,7 +121,7 @@ At encounter time, each `DynamicClinicalDetail` is validated against the `JsonSc
         foreach (var policy in policies)
             policy.Validate(context.AppointmentTypeDefinition, context.ProvidedDetails);
 
-        // 3. Append clinical details (uniqueness enforced per detail)
+        // 3. Append clinical details (uniqueness enforced per TemplateCode)
         foreach (var detail in context.ProvidedDetails)
             record.AddClinicalDetail(detail);
 
@@ -132,7 +132,7 @@ At encounter time, each `DynamicClinicalDetail` is validated against the `JsonSc
   </Step>
 
   <Step title="AppendClinicalDetail (instance)">
-    Used by `AddClinicalDetailToMedicalRecord` to add a single detail to an existing record. Validates the JSON payload against the template's `JsonSchemaDefinition` via `IJsonSchemaValidator` before calling `AddClinicalDetail`.
+    Used by `AddClinicalDetailToMedicalRecord` to add a single detail to an existing record. Validates that `TemplateCode` matches the template, that the payload is non-empty, and then validates the JSON payload against the template's `JsonSchemaDefinition` via `IJsonSchemaValidator` before calling `AddClinicalDetail`.
 
     ```csharp
     public void AppendClinicalDetail(
@@ -153,7 +153,7 @@ At encounter time, each `DynamicClinicalDetail` is validated against the `JsonSc
   The `MedicalRecord` is created **atomically** with the appointment completion inside a single Unit of Work transaction. `CompleteMedicalEncounterCommandHandler` calls both `InitiateMedicalRecord` and `ValidateAndCompleteRecord` and then persists everything in a single `SaveChangesAsync` call, ensuring no partially completed encounter is ever stored.
 </Note>
 
-## Template validation
+## Template Validation
 
 Clinical details are validated against the `RequiredTemplates` collection defined on the `AppointmentTypeDefinition`. At least one registered `IMedicalRecordValidationPolicy` (the built-in `MetadataFormValidationPolicy`) enforces that every required template has a matching `IClinicalDetailRecord` in the provided details list. Any missing template raises a validation error before the record is saved.
 
@@ -197,7 +197,7 @@ public sealed record AddClinicalDetailToMedicalRecordCommand(
 
 The handler fetches both the `MedicalRecord` and the `ClinicalFormTemplate` by `TemplateCode`, creates a `DynamicClinicalDetail`, and delegates to `MedicalEncounterService.AppendClinicalDetail` for schema validation before saving.
 
-## Immutability after completion
+## Immutability After Completion
 
 Once `Appointment.Complete` has been called, the appointment transitions to `Completed` status and can no longer be moved back to `InProgress`. Because `MedicalRecord.Create` requires `AppointmentStatus.InProgress`, and the repository enforces a one-record-per-appointment constraint, it is impossible to create a second record or reopen a completed one.
 

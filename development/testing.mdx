@@ -1,7 +1,7 @@
 ---
-title: "Testing Strategy: Domain, Application, and Infrastructure Tests"
+title: "Testing Strategy: Unit, Integration, and Mutation Tests"
 sidebarTitle: "Testing"
-description: "ClinicFlow's three-project test suite covers domain logic, CQRS handlers, and EF Core repositories with xUnit v3, Moq, Testcontainers, and Stryker mutation testing."
+description: "ClinicFlow's three-project test suite covers domain logic, CQRS handlers, and EF Core repositories using xUnit v3, Moq, Testcontainers, and Stryker."
 ---
 
 ClinicFlow maintains three dedicated test projects, each targeting a different layer of the application. Together they enforce an **80 % patch coverage** gate on every pull request and feed into both Codecov and SonarCloud quality reporting. This page describes the structure, tooling, and conventions of each project and explains how to run them locally.
@@ -132,17 +132,20 @@ public async Task Handle_ShouldThrowValidationException_WhenValidationFails()
             It.IsAny<CancellationToken>()))
         .ReturnsAsync(new ValidationResult([validationFailure]));
 
-    var _sut = new ValidationBehavior<DummyRequest, Unit>(
-        new List<IValidator<DummyRequest>> { validatorMock.Object }
-    );
+    var validators = new List<IValidator<DummyRequest>> { validatorMock.Object };
+    var _sut = new ValidationBehavior<DummyRequest, Unit>(validators);
+    var request = new DummyRequest { Value = "Invalid" };
+    var nextDelegateMock = new Mock<RequestHandlerDelegate<Unit>>();
 
-    // Act & Assert
-    var act = async () => await _sut.Handle(
-        new DummyRequest { Value = "Invalid" },
-        nextDelegateMock.Object,
-        CancellationToken.None
-    );
+    // Act
+    var act = async () =>
+        await _sut.Handle(
+            request,
+            nextDelegateMock.Object,
+            TestContext.Current.CancellationToken
+        );
 
+    // Assert
     var exception = await act.Should().ThrowAsync<ValidationException>();
     exception.Which.Errors.Should().ContainKey("Value");
 }
@@ -202,6 +205,7 @@ public class PostgresFixture : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        GC.SuppressFinalize(this);
         await Context.DisposeAsync();
         await _dbContainer.StopAsync();
         await _dbContainer.DisposeAsync();
@@ -259,6 +263,8 @@ A patch coverage below 80 % on any pull request **fails the check** and blocks m
 **Files excluded from coverage analysis:**
 
 - `**/Migrations/**` — EF Core migration history
+- `**/*.Designer.cs` — EF Core migration designer scaffolding
+- `tests/**/*` — test project files themselves
 - `**/Events/**` — domain event records (data carriers, no logic)
 - `ClinicFlow.Infrastructure/DependencyInjection.cs` and `ClinicFlow.Application/DependencyInjection.cs` — DI registration boilerplate
 

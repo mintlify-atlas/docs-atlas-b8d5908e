@@ -6,7 +6,7 @@ description: "Manage physician profiles in ClinicFlow — from license validatio
 
 ClinicFlow models each physician as a `Doctor` entity that is tightly linked to a user account and a medical specialty. The domain enforces license uniqueness, validates consultation room bounds, and propagates suspension side-effects to future appointments through a domain event — keeping scheduling always consistent with the doctor's active status.
 
-## The Doctor entity
+## The Doctor Entity
 
 `Doctor` extends `SoftDeletableEntity`, which adds `IsDeleted`, `DeletedAt`, and the `MarkAsDeleted` / `UndoDeletion` helpers used by suspension and reactivation.
 
@@ -25,17 +25,17 @@ public class Doctor : SoftDeletableEntity
 | Field | Type | Notes |
 |---|---|---|
 | `UserId` | `Guid` | Foreign key to the `User` account |
-| `FullName` | `PersonName` | Value object — composite of first + last name |
+| `FullName` | `PersonName` | Value object — wraps a full name string (2–100 chars) |
 | `MedicalSpecialtyId` | `Guid` | References the `MedicalSpecialty` aggregate |
 | `LicenseNumber` | `MedicalLicenseNumber` | Validated value object (4–15 chars) |
 | `Biography` | `string` | Free-form text; mutable via `UpdateProfile` |
 | `ConsultationRoom` | `ConsultationRoom` | Value object with bounds-checked number and floor |
 
-## Value objects
+## Value Objects
 
 ### MedicalLicenseNumber
 
-`MedicalLicenseNumber` is a record that enforces a length constraint on the raw string. It is used as a natural key — the system prevents two active doctors from sharing the same license number.
+`MedicalLicenseNumber` is a record that enforces a length constraint on the raw string. It is used as a natural key — the system prevents two doctors from sharing the same license number.
 
 ```csharp
 public record MedicalLicenseNumber
@@ -108,13 +108,13 @@ public static class DoctorRegistrationService
 }
 ```
 
-If a soft-deleted doctor record with the same license number already exists, registration is blocked with `InactiveProfileExists`. To bring that physician back, use `ReactivateDoctorProfile` instead (see below).
+If any doctor record (active or soft-deleted) with the same license number already exists, registration is blocked with `InactiveProfileExists`. To bring a previously suspended physician back, use `ReactivateDoctorProfile` instead (see below).
 
 ## Commands
 
 ### CreateDoctorProfile
 
-Creates a new doctor profile. The handler builds the `MedicalLicenseNumber` and `ConsultationRoom` value objects, runs the duplicate-license check, and calls `DoctorRegistrationService.Register`.
+Creates a new doctor profile. The handler builds the `MedicalLicenseNumber` and `ConsultationRoom` value objects, runs the duplicate-license check via `DoctorRegistrationService.Register`, and persists the new entity.
 
 ```csharp
 public sealed record CreateDoctorProfileCommand(
@@ -198,7 +198,7 @@ public sealed record ReactivateDoctorProfileCommand(
 
 Internally calls `Doctor.Reactivate(biography, consultationRoom)`, which calls `UndoDeletion()` and throws `AlreadyActive` if the doctor is not currently suspended.
 
-## Command summary
+## Command Summary
 
 | Command | Typical Actor | Effect |
 |---|---|---|
@@ -242,6 +242,6 @@ Additional queries available in the same namespace:
 - **`GetDoctorByIdQuery(Guid DoctorId)`** — fetch a single doctor by primary key.
 - **`GetDoctorByUserIdQuery(Guid UserId)`** — fetch the doctor profile linked to a given user account; useful after login to resolve the acting doctor.
 
-## Soft-delete behaviour
+## Soft-Delete Behaviour
 
 Because `Doctor` extends `SoftDeletableEntity`, the global EF Core query filter excludes rows where `IsDeleted = true` from all standard queries. This means suspended doctors are invisible to `GetDoctorsBySpecialtyId` and `GetDoctorById`. Only the specialised `GetIncludingDeletedByLicenseNumberAsync` repository method bypasses the filter — and only for the duplicate-license check during registration.

@@ -1,7 +1,7 @@
 ---
-title: "Appointment Type Commands and Queries Reference"
+title: "Appointment Type Commands and Queries in ClinicFlow"
 sidebarTitle: "Appointment Types"
-description: "Full CQRS reference for creating, updating, and managing appointment type definitions — including specialty restrictions, age policies, and clinical form templates in ClinicFlow."
+description: "CQRS reference for creating and managing appointment types in ClinicFlow — specialty restrictions, age eligibility policies, and required form templates."
 ---
 
 Appointment types (`AppointmentTypeDefinition`) define the catalogue of clinical services a clinic offers. Each type carries a category, duration, an age eligibility policy, specialty restrictions, and a list of required clinical form templates that must be completed during the encounter. All write operations use soft-delete semantics — deactivation sets `IsDeleted = true` via `SoftDeletableEntity.MarkAsDeleted()` and is reversible with `ReactivateAppointmentType`.

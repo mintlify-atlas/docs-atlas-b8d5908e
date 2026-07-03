@@ -1,13 +1,13 @@
 ---
 title: "Error Handling: Domain Exceptions and Error Codes"
 sidebarTitle: "Error Handling"
-description: "ClinicFlow's layered exception hierarchy, DomainErrors constant catalogue, and how the Application layer's ValidationException fits into the error-handling strategy."
+description: "ClinicFlow exception hierarchy and DomainErrors constants — domain exceptions, ValidationException from the pipeline, and recommended HTTP mappings."
 ---
 
 ClinicFlow uses a layered exception strategy: the **Domain layer** defines a rich hierarchy of typed exceptions that carry standardised string error codes, the **Application layer** adds a `ValidationException` for FluentValidation pipeline failures, and the **presentation layer** (once implemented) is responsible for mapping these to HTTP status codes and structured error responses.
 
 <Note>
-  All error codes are compile-time constants defined in `DomainErrors` — a static class in `ClinicFlow.Domain.Common`. Error strings are never written as magic strings inside business logic; always reference the constant directly (e.g., `DomainErrors.Appointment.CannotCancel`).
+  All error codes are compile-time constants defined in `DomainErrors` — a static class in `ClinicFlow.Domain.Common`. The nested classes are: `General`, `Validation`, `Appointment`, `AppointmentType`, `Schedule`, `Patient`, `Doctor`, `MedicalSpecialty`, `ClinicalFormTemplate`, `User`, `Penalty`, and `MedicalEncounter`. Error strings are never written as magic strings inside business logic; always reference the constant directly (e.g., `DomainErrors.Appointment.CannotCancel`).
 </Note>
 
 ---
@@ -171,24 +171,24 @@ public class ValidationException : Exception
 
     public static class Validation
     {
-        public const string ValueRequired            = "VALUE_REQUIRED";
-        public const string InvalidValue             = "INVALID_VALUE";
-        public const string ValueTooShort            = "VALUE_TOO_SHORT";
-        public const string ValueTooLong             = "VALUE_TOO_LONG";
-        public const string ValueCannotBeNegative    = "VALUE_CANNOT_BE_NEGATIVE";
-        public const string ValueMustBePositive      = "VALUE_MUST_BE_POSITIVE";
-        public const string ValueCannotBeInFuture    = "VALUE_CANNOT_BE_IN_FUTURE";
-        public const string ValueMustBeInFuture      = "VALUE_MUST_BE_IN_FUTURE";
-        public const string InvalidEmailFormat       = "INVALID_EMAIL_FORMAT";
-        public const string InvalidPhoneFormat       = "INVALID_PHONE_FORMAT";
-        public const string InvalidBloodType         = "INVALID_BLOOD_TYPE";
-        public const string InvalidFormat            = "INVALID_FORMAT";
+        public const string ValueRequired                = "VALUE_REQUIRED";
+        public const string InvalidValue                 = "INVALID_VALUE";
+        public const string ValueTooShort                = "VALUE_TOO_SHORT";
+        public const string ValueCannotBeNegative        = "VALUE_CANNOT_BE_NEGATIVE";
+        public const string ValueMustBePositive          = "VALUE_MUST_BE_POSITIVE";
+        public const string ValueCannotBeInFuture        = "VALUE_CANNOT_BE_IN_FUTURE";
+        public const string ValueMustBeInFuture          = "VALUE_MUST_BE_IN_FUTURE";
+        public const string InvalidEmailFormat           = "INVALID_EMAIL_FORMAT";
+        public const string InvalidPhoneFormat           = "INVALID_PHONE_FORMAT";
+        public const string InvalidBloodType             = "INVALID_BLOOD_TYPE";
+        public const string InvalidFormat                = "INVALID_FORMAT";
         public const string StartTimeMustBeBeforeEndTime = "START_TIME_MUST_BE_BEFORE_END_TIME";
         public const string EndTimeMustBeAfterStartTime  = "END_TIME_MUST_BE_AFTER_START_TIME";
-        public const string InvalidDateRange         = "INVALID_DATE_RANGE";
-        public const string InvalidEnumValue         = "INVALID_ENUM_VALUE";
-        public const string ValueExceedsMaximum      = "VALUE_EXCEEDS_MAXIMUM";
-        public const string DuplicateValues          = "DUPLICATE_VALUES";
+        public const string InvalidDateRange             = "INVALID_DATE_RANGE";
+        public const string InvalidEnumValue             = "INVALID_ENUM_VALUE";
+        public const string ValueTooLong                 = "VALUE_TOO_LONG";
+        public const string ValueExceedsMaximum          = "VALUE_EXCEEDS_MAXIMUM";
+        public const string DuplicateValues              = "DUPLICATE_VALUES";
     }
     ```
   </Tab>
@@ -196,23 +196,47 @@ public class ValidationException : Exception
     ```csharp
     public static class Appointment
     {
-        public const string CannotCancel             = "CANCELLATION_NOT_ALLOWED";
-        public const string UnauthorizedCancellation = "CANCELLATION_UNAUTHORIZED";
+        public const string CannotCancel              = "CANCELLATION_NOT_ALLOWED";
+        public const string UnauthorizedCancellation  = "CANCELLATION_UNAUTHORIZED";
         public const string MissingCancellationReason = "MISSING_CANCELLATION_REASON";
-        public const string CannotReschedule         = "RESCHEDULING_NOT_ALLOWED";
-        public const string CannotMarkNoShow         = "NO_SHOW_NOT_ALLOWED";
-        public const string UnauthorizedNoShow       = "NO_SHOW_UNAUTHORIZED";
-        public const string Conflict                 = "APPOINTMENT_CONFLICT";
-        public const string DataMismatch             = "APPOINTMENT_DATA_MISMATCH";
-        public const string UnauthorizedScheduling   = "SCHEDULING_UNAUTHORIZED";
-        public const string CannotCheckIn            = "CHECK_IN_NOT_ALLOWED";
-        public const string CannotStart              = "START_NOT_ALLOWED";
-        public const string CannotComplete           = "COMPLETE_NOT_ALLOWED";
-        public const string UnauthorizedDoctor       = "UNAUTHORIZED_DOCTOR";
-        public const string UnauthorizedSpecialty    = "UNAUTHORIZED_SPECIALTY";
-        public const string PhoneNotVerified         = "PHONE_NOT_VERIFIED";
-        public const string CannotReassign           = "REASSIGNMENT_NOT_ALLOWED";
-        public const string CannotUpdateNotes        = "UPDATE_NOTES_NOT_ALLOWED";
+        public const string CannotReschedule          = "RESCHEDULING_NOT_ALLOWED";
+        public const string CannotMarkNoShow          = "NO_SHOW_NOT_ALLOWED";
+        public const string UnauthorizedNoShow        = "NO_SHOW_UNAUTHORIZED";
+        public const string Conflict                  = "APPOINTMENT_CONFLICT";
+        public const string DataMismatch              = "APPOINTMENT_DATA_MISMATCH";
+        public const string UnauthorizedScheduling    = "SCHEDULING_UNAUTHORIZED";
+        public const string CannotCheckIn             = "CHECK_IN_NOT_ALLOWED";
+        public const string CannotStart               = "START_NOT_ALLOWED";
+        public const string CannotComplete            = "COMPLETE_NOT_ALLOWED";
+        public const string UnauthorizedDoctor        = "UNAUTHORIZED_DOCTOR";
+        public const string UnauthorizedSpecialty     = "UNAUTHORIZED_SPECIALTY";
+        public const string PhoneNotVerified          = "PHONE_NOT_VERIFIED";
+        public const string CannotReassign            = "REASSIGNMENT_NOT_ALLOWED";
+        public const string CannotUpdateNotes         = "UPDATE_NOTES_NOT_ALLOWED";
+    }
+    ```
+  </Tab>
+  <Tab title="AppointmentType">
+    ```csharp
+    public static class AppointmentType
+    {
+        public const string NameAlreadyExists                = "APPOINTMENT_TYPE_NAME_ALREADY_EXISTS";
+        public const string AlreadyActive                    = "APPOINTMENT_TYPE_ALREADY_ACTIVE";
+        public const string AlreadyInactive                  = "APPOINTMENT_TYPE_ALREADY_INACTIVE";
+        public const string TemplateAlreadyRequired          = "TEMPLATE_ALREADY_REQUIRED";
+        public const string SpecialtyAlreadyAllowed          = "SPECIALTY_ALREADY_ALLOWED";
+        public const string CannotAddSpecialtyToGlobalType   = "CANNOT_ADD_SPECIALTY_TO_GLOBAL_TYPE";
+        public const string CannotRemoveSpecialtyFromGlobalType =
+            "CANNOT_REMOVE_SPECIALTY_FROM_GLOBAL_TYPE";
+        public const string AlreadyRestricted                = "ALREADY_RESTRICTED";
+        public const string RequiresAtLeastOneSpecialty      = "REQUIRES_AT_LEAST_ONE_SPECIALTY";
+        public const string AlreadyUnrestricted              = "ALREADY_UNRESTRICTED";
+        public const string SpecialtyNotFound                = "SPECIALTY_NOT_FOUND";
+        public const string TemplateNotFound                 = "TEMPLATE_NOT_FOUND";
+        public const string InvalidAgeRange                  = "INVALID_AGE_RANGE";
+        public const string MinimumAgeNotMet                 = "MINIMUM_AGE_NOT_MET";
+        public const string MaximumAgeExceeded               = "MAXIMUM_AGE_EXCEEDED";
+        public const string LegalGuardianRequired            = "LEGAL_GUARDIAN_REQUIRED";
     }
     ```
   </Tab>
@@ -220,29 +244,57 @@ public class ValidationException : Exception
     ```csharp
     public static class Patient
     {
-        public const string Blocked                       = "PATIENT_BLOCKED";
-        public const string CannotBeSelf                 = "INVALID_FAMILY_RELATIONSHIP";
-        public const string ProfileIncomplete             = "PATIENT_PROFILE_INCOMPLETE";
-        public const string CannotRemovePrimaryUser       = "CANNOT_REMOVE_PRIMARY_USER";
-        public const string UnauthorizedRemoval           = "UNAUTHORIZED_REMOVAL";
-        public const string OnlyPrimaryUserCanCloseAccount = "ONLY_PRIMARY_USER_CAN_CLOSE_ACCOUNT";
+        public const string Blocked                             = "PATIENT_BLOCKED";
+        public const string CannotBeSelf                       = "INVALID_FAMILY_RELATIONSHIP";
+        public const string ProfileIncomplete                   = "PATIENT_PROFILE_INCOMPLETE";
+        public const string CannotRemovePrimaryUser             = "CANNOT_REMOVE_PRIMARY_USER";
+        public const string UnauthorizedRemoval                 = "UNAUTHORIZED_REMOVAL";
+        public const string OnlyPrimaryUserCanCloseAccount      = "ONLY_PRIMARY_USER_CAN_CLOSE_ACCOUNT";
         public const string CannotCloseAccountWithPendingAppointments =
             "CANNOT_CLOSE_ACCOUNT_WITH_PENDING_APPOINTMENTS";
-        public const string ActiveProfileAlreadyExists   = "PATIENT_ACTIVE_PROFILE_ALREADY_EXISTS";
-        public const string UserIdMismatch               = "PATIENT_USER_ID_MISMATCH";
-        public const string UnauthorizedAccess           = "PATIENT_UNAUTHORIZED_ACCESS";
+        public const string ActiveProfileAlreadyExists          = "PATIENT_ACTIVE_PROFILE_ALREADY_EXISTS";
+        public const string UserIdMismatch                      = "PATIENT_USER_ID_MISMATCH";
+        public const string UnauthorizedAccess                  = "PATIENT_UNAUTHORIZED_ACCESS";
     }
 
     public static class User
     {
-        public const string PhoneAlreadyVerified   = "PHONE_ALREADY_VERIFIED";
+        public const string PhoneAlreadyVerified    = "PHONE_ALREADY_VERIFIED";
         public const string InvalidVerificationCode = "INVALID_VERIFICATION_CODE";
-        public const string AccountInactive        = "ACCOUNT_INACTIVE";
-        public const string AccountLockedOut       = "ACCOUNT_LOCKED_OUT";
-        public const string AlreadyActive          = "USER_ALREADY_ACTIVE";
-        public const string AlreadyInactive        = "USER_ALREADY_INACTIVE";
-        public const string InvalidCredentials     = "INVALID_CREDENTIALS";
-        public const string EmailAlreadyExists     = "EMAIL_ALREADY_EXISTS";
+        public const string AccountInactive         = "ACCOUNT_INACTIVE";
+        public const string AccountLockedOut        = "ACCOUNT_LOCKED_OUT";
+        public const string AlreadyActive           = "USER_ALREADY_ACTIVE";
+        public const string AlreadyInactive         = "USER_ALREADY_INACTIVE";
+        public const string InvalidCredentials      = "INVALID_CREDENTIALS";
+        public const string EmailAlreadyExists      = "EMAIL_ALREADY_EXISTS";
+    }
+    ```
+  </Tab>
+  <Tab title="Doctor & Specialty">
+    ```csharp
+    public static class Doctor
+    {
+        public const string InactiveProfileExists = "INACTIVE_DOCTOR_PROFILE_EXISTS";
+        public const string AlreadyActive         = "DOCTOR_ALREADY_ACTIVE";
+        public const string AlreadySuspended      = "DOCTOR_ALREADY_SUSPENDED";
+    }
+
+    public static class MedicalSpecialty
+    {
+        public const string NameAlreadyExists        = "SPECIALTY_NAME_ALREADY_EXISTS";
+        public const string AlreadyActive            = "SPECIALTY_ALREADY_ACTIVE";
+        public const string AlreadyInactive          = "SPECIALTY_ALREADY_INACTIVE";
+        public const string HasActiveDoctors         = "SPECIALTY_HAS_ACTIVE_DOCTORS";
+        public const string InvalidCancellationLimit = "INVALID_CANCELLATION_LIMIT";
+        public const string InvalidEncounterDuration = "INVALID_ENCOUNTER_DURATION";
+    }
+
+    public static class ClinicalFormTemplate
+    {
+        public const string CodeAlreadyExists = "TEMPLATE_CODE_ALREADY_EXISTS";
+        public const string NameAlreadyExists = "TEMPLATE_NAME_ALREADY_EXISTS";
+        public const string AlreadyActive     = "TEMPLATE_ALREADY_ACTIVE";
+        public const string AlreadyInactive   = "TEMPLATE_ALREADY_INACTIVE";
     }
     ```
   </Tab>
@@ -250,11 +302,11 @@ public class ValidationException : Exception
     ```csharp
     public static class Schedule
     {
-        public const string InvalidDayOfWeek       = "INVALID_DAY_OF_WEEK";
-        public const string InvalidTimeRange        = "INVALID_TIME_RANGE";
-        public const string DoctorNotAvailable      = "DOCTOR_NOT_AVAILABLE";
-        public const string ScheduleAlreadyExists   = "SCHEDULE_ALREADY_EXISTS";
-        public const string AlreadyInactive         = "SCHEDULE_ALREADY_INACTIVE";
+        public const string InvalidDayOfWeek      = "INVALID_DAY_OF_WEEK";
+        public const string InvalidTimeRange       = "INVALID_TIME_RANGE";
+        public const string DoctorNotAvailable     = "DOCTOR_NOT_AVAILABLE";
+        public const string ScheduleAlreadyExists  = "SCHEDULE_ALREADY_EXISTS";
+        public const string AlreadyInactive        = "SCHEDULE_ALREADY_INACTIVE";
     }
 
     public static class Penalty
@@ -264,13 +316,13 @@ public class ValidationException : Exception
 
     public static class MedicalEncounter
     {
-        public const string DoctorMismatch          = "DOCTOR_MISMATCH";
-        public const string AppointmentMismatch     = "APPOINTMENT_MISMATCH";
-        public const string CodeMismatch            = "TEMPLATE_CODE_MISMATCH";
-        public const string MissingPayload          = "MISSING_PAYLOAD";
-        public const string ValidationFailed        = "VALIDATION_FAILED";
-        public const string MissingRequiredTemplate = "MISSING_REQUIRED_TEMPLATE";
-        public const string DetailAlreadyExists     = "CLINICAL_DETAIL_ALREADY_EXISTS";
+        public const string DoctorMismatch           = "DOCTOR_MISMATCH";
+        public const string AppointmentMismatch      = "APPOINTMENT_MISMATCH";
+        public const string CodeMismatch             = "TEMPLATE_CODE_MISMATCH";
+        public const string MissingPayload           = "MISSING_PAYLOAD";
+        public const string ValidationFailed         = "VALIDATION_FAILED";
+        public const string MissingRequiredTemplate  = "MISSING_REQUIRED_TEMPLATE";
+        public const string DetailAlreadyExists      = "CLINICAL_DETAIL_ALREADY_EXISTS";
         public const string AppointmentNotInProgress = "APPOINTMENT_NOT_IN_PROGRESS";
     }
     ```

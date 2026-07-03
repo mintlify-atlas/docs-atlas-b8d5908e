@@ -33,7 +33,7 @@ The `AppointmentStatus` enum defines every valid state an appointment can occupy
     A staff member calls `CheckInAppointmentByStaff`. The appointment moves to `CheckedIn`. Optional receptionist notes may be added at this point and stored in `ReceptionistNotes`. `CheckedInAt` is recorded.
   </Step>
   <Step title="Start">
-    The assigned doctor calls `StartAppointmentByDoctor`. The domain enforces that `initiatorDoctorId == appointment.DoctorId` — no other doctor can start the consultation. Status becomes `InProgress`.
+    The assigned doctor calls `StartAppointmentByDoctor`. The domain enforces that the initiating doctor's `Id` matches `appointment.DoctorId` — no other doctor can start the consultation. Status becomes `InProgress`.
   </Step>
   <Step title="Complete">
     The doctor calls `CompleteAppointment`. Status moves to `Completed`. The appointment is now immutable for status purposes.
@@ -74,11 +74,46 @@ public sealed record ScheduleByPatientCommand(
     DateOnly ScheduledDate,   // Must be today or in the future
     TimeOnly StartTime,       // Must be before EndTime
     TimeOnly EndTime,         // Must be after StartTime
-    string? PatientNotes = null  // Optional; max 500 characters
+    string? PatientNotes = null
 ) : IRequest<Guid>;
 ```
 
 `InitiatorUserId` identifies the user making the request; `TargetPatientId` identifies the patient being booked (these differ when a parent books for a child). The handler resolves both patient profiles, verifies their relationship via `PatientAccessService.EnsureCanActOnBehalfOf`, and then delegates to `AppointmentSchedulingService.ScheduleByPatient`.
+
+### ScheduleByDoctorCommand
+
+```csharp
+public sealed record ScheduleByDoctorCommand(
+    Guid InitiatorUserId,
+    Guid TargetPatientId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    bool IsOverbook,
+    bool HasGuardianConsentVerified
+) : IRequest<Guid>;
+```
+
+The handler resolves the initiating doctor via `GetByUserIdAsync(InitiatorUserId)`. Setting `IsOverbook = true` bypasses the slot-availability check entirely.
+
+### ScheduleByStaffCommand
+
+```csharp
+public sealed record ScheduleByStaffCommand(
+    Guid InitiatorUserId,
+    Guid TargetPatientId,
+    Guid DoctorId,
+    Guid AppointmentTypeId,
+    DateOnly ScheduledDate,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    bool HasGuardianConsentVerified,
+    bool IsOverbook
+) : IRequest<Guid>;
+```
+
+Unlike the doctor command, the target doctor is specified explicitly by `DoctorId` rather than derived from the initiator.
 
 ---
 
@@ -106,7 +141,7 @@ public sealed record CheckInAppointmentByStaffCommand(
 ) : IRequest;
 ```
 
-The appointment must be in `Scheduled` status. Attempting to check in an appointment that is already `CheckedIn`, `InProgress`, or in any terminal state throws a domain validation exception.
+The appointment must be in `Scheduled` status. Attempting to check in an appointment that is `CheckedIn`, `InProgress`, or in any terminal state throws a domain validation exception.
 
 ---
 
@@ -115,9 +150,18 @@ The appointment must be in `Scheduled` status. Attempting to check in an appoint
 When a patient fails to appear for a `Scheduled` appointment, staff or the assigned doctor can mark it as `NoShow`.
 
 - **`MarkAsNoShowByStaff`** — any staff member can call this; no actor identity check beyond the role.
-- **`MarkAsNoShowByDoctor`** — the system verifies `initiatorDoctorId == appointment.DoctorId`. A doctor who is not the appointment owner receives an `AppointmentNoShowUnauthorizedException`.
+- **`MarkAsNoShowByDoctor`** — the system verifies that the initiating doctor's `Id` matches `appointment.DoctorId`. A doctor who is not the appointment owner receives an `AppointmentNoShowUnauthorizedException`.
 
-Both methods delegate to the same private `MarkAsNoShow()` and raise `AppointmentMarkedAsNoShowEvent`.
+Both methods delegate to the same private `MarkAsNoShow()` and raise `AppointmentMarkedAsNoShowEvent`. The appointment must be in `Scheduled` status for both paths.
+
+```csharp
+public sealed record MarkAppointmentAsNoShowByStaffCommand(Guid AppointmentId) : IRequest;
+
+public sealed record MarkAppointmentAsNoShowByDoctorCommand(
+    Guid AppointmentId,
+    Guid InitiatorUserId
+) : IRequest;
+```
 
 ---
 
@@ -153,6 +197,8 @@ When the patient cancels after the specialty-defined cancellation window, `Cance
   System timeout cancellations carry **no patient penalty**. The appointment entered `RequiresReassignment` because of a clinic-side event (doctor suspension), and it is the clinic's responsibility to reassign it in time. If the scheduled date passes without reassignment, `CleanExpiredDisplacedAppointments` cancels the appointment and fires `AppointmentSystemCancelledEvent`. The `CancellationReason` is set to the constant `"System timeout: Displaced appointment was not reassigned."` and `CancelledByUserId` is `null`.
 </Note>
 
+`CancelDueToSystemTimeout` can only be called on appointments in `RequiresReassignment` status. Calling it on any other status throws a domain validation exception.
+
 ---
 
 ## Rescheduling
@@ -164,6 +210,35 @@ Any actor (patient, doctor, or staff) can reschedule a `Scheduled` appointment b
 </Warning>
 
 Patient rescheduling also re-validates penalty history against the new date, and the patient's phone must remain verified. Optional `NewPatientNotes` may be supplied to update `PatientNotes` in the same transaction.
+
+```csharp
+public sealed record RescheduleByPatientCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    string? NewPatientNotes = null
+) : IRequest;
+
+public sealed record RescheduleByDoctorCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    bool IsOverbook
+) : IRequest;
+
+public sealed record RescheduleByStaffCommand(
+    Guid InitiatorUserId,
+    Guid AppointmentId,
+    DateOnly NewDate,
+    TimeOnly NewStartTime,
+    TimeOnly NewEndTime,
+    bool IsOverbook
+) : IRequest;
+```
 
 ---
 
@@ -189,7 +264,7 @@ public sealed record ReassignAppointmentCommand(
 
 ## CleanExpiredDisplacedAppointments
 
-`CleanExpiredDisplacedAppointmentsCommand` is a parameterless command intended to be dispatched by a background job (e.g., a Hangfire recurring task or an IHostedService timer).
+`CleanExpiredDisplacedAppointmentsCommand` is a parameterless command intended to be dispatched by a background job (e.g., a Hangfire recurring task or an `IHostedService` timer).
 
 ```csharp
 public sealed record CleanExpiredDisplacedAppointmentsCommand : IRequest;

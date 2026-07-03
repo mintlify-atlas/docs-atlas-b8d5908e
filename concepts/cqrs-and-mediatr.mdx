@@ -21,7 +21,7 @@ Every request — command or query — travels through the same pipeline before 
 
 <Steps>
   <Step title="Client dispatches a request">
-    The API controller (or test) calls `mediator.Send(command)`. MediatR resolves the matching `IPipelineBehavior` chain and `IRequestHandler`.
+    The caller (host application, test, or integration entry point) calls `mediator.Send(command)`. MediatR resolves the matching `IPipelineBehavior` chain and `IRequestHandler`.
   </Step>
   <Step title="ValidationBehavior intercepts the request">
     All `IValidator<TRequest>` implementations registered in the DI container are discovered. Each validator runs asynchronously in parallel via `Task.WhenAll`. If any failures are found, a `ValidationException` is thrown immediately — the handler is **never invoked**.

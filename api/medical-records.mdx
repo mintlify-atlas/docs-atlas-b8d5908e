@@ -1,7 +1,7 @@
 ---
-title: "Medical Record Commands and Queries Reference"
+title: "Medical Record Commands and Queries — ClinicFlow API"
 sidebarTitle: "Medical Records"
-description: "Reference for completing medical encounters, adding structured clinical details, and querying encounter records by patient, doctor, or appointment."
+description: "CQRS reference for completing medical encounters, appending clinical details, and querying encounter records by patient, doctor, or appointment."
 ---
 
 The Medical Records module captures the clinical output of a completed appointment. A `MedicalRecord` is always linked to exactly one appointment and holds the chief complaint plus an ordered list of `ClinicalDetail` entries — each one a JSON payload validated against a `ClinicalFormTemplate` schema. Records are immutable once created; individual clinical details can be appended after the fact via `AddClinicalDetailToMedicalRecord`.
@@ -14,7 +14,7 @@ The Medical Records module captures the clinical output of a completed appointme
 
 **Type:** `IRequest<Guid>`
 
-Atomically creates a `MedicalRecord` and transitions the linked appointment to a completed state. The handler orchestrates the `MedicalEncounterService`, which validates that the providing doctor matches the appointment's assigned doctor, confirms the appointment is in a bookable state, and validates each `DynamicClinicalDetail` payload against its template's JSON Schema before persisting.
+Atomically creates a `MedicalRecord` and transitions the linked appointment to a completed state. The handler orchestrates the `MedicalEncounterService`, which validates that the providing doctor matches the appointment's assigned doctor, confirms the appointment is in `InProgress` status (throws `DomainErrors.MedicalEncounter.AppointmentNotInProgress` otherwise), and validates each `DynamicClinicalDetail` payload against its template's JSON Schema before persisting.
 
 <Note>
   This command is the **only** way to complete an appointment in ClinicFlow. The record creation and appointment completion happen within the same unit of work — either both are committed or neither is. If any clinical detail payload fails JSON Schema validation, the entire operation rolls back.

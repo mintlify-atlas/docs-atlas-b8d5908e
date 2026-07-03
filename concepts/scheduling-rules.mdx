@@ -12,8 +12,8 @@ Scheduling in ClinicFlow is handled by the `AppointmentSchedulingService` domain
   <Tab title="Patient">
     When a user with the `Patient` role initiates scheduling, the following checks run **in order**:
 
-    1. **Phone must be verified** — `user.IsPhoneVerified` must be `true`. Throws `PHONE_NOT_VERIFIED` if not.
-    2. **Relationship access check** — `PatientAccessService.EnsureCanActOnBehalfOf(initiatorPatient, targetPatient)` verifies the initiator and target share the same `UserId`. A patient may only schedule on behalf of their own family members.
+    1. **Relationship access check** — `PatientAccessService.EnsureCanActOnBehalfOf(initiatorPatient, targetPatient)` verifies the initiator and target share the same `UserId`. A patient may only schedule on behalf of their own family members.
+    2. **Phone must be verified** — `args.IsInitiatorPhoneVerified` must be `true`. Throws `PHONE_NOT_VERIFIED` if not.
     3. **Complete patient profile** — `targetPatient.EnsureCompleteProfile()` checks that `BloodType` and `EmergencyContact` are populated. Throws `PATIENT_PROFILE_INCOMPLETE` if not.
     4. **Active penalty check** — `new PenaltyHistory(penalties).EnsureNotBlocked(scheduledDate)` throws `PatientBlockedException` if the patient has an unexpired, non-removed `TemporaryBlock`.
     5. **Age eligibility** — `appointmentType.ValidatePatientEligibility(patientAge, isGuardianScheduling)` checks `AgeEligibilityPolicy`. Guardian consent is inferred automatically: when the initiator is `Self` and the target is **not** `Self` (i.e., a family member), `isGuardianScheduling` is set to `true`.
@@ -106,9 +106,15 @@ This means a slot from `09:00–12:00` covers a requested `10:00–10:30` window
 | `RequiresLegalGuardian` | If `true`, a patient under 18 requires guardian consent. |
 
 ```csharp
-// AgeEligibilityPolicy.ValidatePatientEligibility
+// ClinicFlow.Domain/ValueObjects/AgeEligibilityPolicy.cs
 public void ValidatePatientEligibility(int patientAgeInYears, bool hasGuardianConsent = false)
 {
+    if (patientAgeInYears < MinimumAllowedAge)
+        throw new DomainValidationException(DomainErrors.Validation.ValueCannotBeNegative);
+
+    if (patientAgeInYears > MaximumAllowedAge)
+        throw new DomainValidationException(DomainErrors.Validation.ValueExceedsMaximum);
+
     if (MinimumAge.HasValue && patientAgeInYears < MinimumAge.Value)
         throw new DomainValidationException(DomainErrors.AppointmentType.MinimumAgeNotMet);
 

@@ -1,7 +1,7 @@
 ---
-title: "Medical Specialty Commands and Queries Reference"
+title: "Medical Specialty Commands and Queries in ClinicFlow"
 sidebarTitle: "Specialties"
-description: "Reference for creating, updating, and toggling medical specialties, including cancellation limit policies and typical encounter duration configuration."
+description: "CQRS reference for creating, updating, and toggling medical specialties, including cancellation limit policies and encounter duration configuration."
 ---
 
 The Medical Specialties module manages the catalogue of clinical disciplines the clinic offers (e.g. Cardiology, Dentistry, General Practice). Each specialty carries two domain-level policy values: a **typical encounter duration** used as a default when creating appointment types, and a **cancellation limit** that specifies the minimum advance-notice window within which patients can cancel without incurring a penalty. All commands are validated by FluentValidation before reaching the handler.
@@ -10,7 +10,7 @@ The Medical Specialties module manages the catalogue of clinical disciplines the
 
 ## CancellationLimit Explained
 
-`MinCancellationHours` defines how many hours before an appointment a patient must cancel to avoid triggering an automatic penalty. Cancellations made within this window are treated as late cancellations by the penalty engine. The allowed values are constrained to `CancellationLimit.AllowedHours` — a fixed set defined in the domain value object. Providing a value outside that set causes the validator to reject the command with `DomainErrors.MedicalSpecialty.InvalidCancellationLimit`.
+`MinCancellationHours` defines how many hours before an appointment a patient must cancel to avoid triggering an automatic penalty. Cancellations made within this window are treated as late cancellations by the penalty engine. The allowed values are constrained to `CancellationLimit.AllowedHours` — a fixed set defined in the domain value object: `0, 12, 24, 48, 72`. A value of `0` means no restriction (any cancellation is penalty-free). Providing a value outside that set causes the validator to reject the command with `DomainErrors.MedicalSpecialty.InvalidCancellationLimit`.
 
 ---
 

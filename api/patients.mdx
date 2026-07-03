@@ -1,7 +1,7 @@
 ---
-title: "Patient Profile Commands and Queries Reference"
+title: "Patient Profile Commands and Queries in ClinicFlow"
 sidebarTitle: "Patients"
-description: "Reference for all patient profile commands and queries, including family member management, medical profile updates, and account closure operations."
+description: "CQRS reference for patient profile commands and queries, including family member management, medical profile updates, and account closure operations."
 ---
 
 The Patients module manages the full lifecycle of patient profiles in ClinicFlow. A single user account can own multiple patient profiles — one `Self` profile for the account holder and any number of family-member profiles (`Child`, `Spouse`, `Parent`, `Sibling`, `Other`). All commands run through FluentValidation before reaching the handler, and all queries return `PatientDto` projections.

@@ -6,7 +6,7 @@ description: "Covers ClinicFlow's four user roles, account registration flows, l
 
 Every principal in ClinicFlow — whether a patient booking appointments or an administrator managing the clinic — is modelled as a `User` entity. The domain handles password hashing, tracks failed login attempts, enforces a 15-minute lockout after five consecutive failures, and provides a complete password reset flow using a secure token delivered by email.
 
-## The User entity
+## The User Entity
 
 ```csharp
 public class User : BaseEntity
@@ -38,7 +38,7 @@ public class User : BaseEntity
 | `LockoutEnd` | `DateTime?` | `null` | Set to `now + 15 min` after 5 failures |
 | `LastLoginAt` | `DateTime?` | `null` | Updated on every successful login |
 
-## UserRole enum
+## UserRole Enum
 
 ```csharp
 public enum UserRole
@@ -58,7 +58,7 @@ public enum UserRole
 
 Each registration command is role-scoped — there is no single "register with role" command to prevent privilege escalation.
 
-## Account lockout
+## Account Lockout
 
 `User.RecordFailedLogin` increments `FailedLoginAttempts`. When the count reaches `MaxFailedLoginAttempts` (5), `LockoutEnd` is set to the current UTC time plus `LockoutDuration` (15 minutes).
 
@@ -78,7 +78,7 @@ public void RecordFailedLogin(DateTime referenceTime)
   After **5 consecutive failed login attempts**, the account is automatically locked for **15 minutes**. During this window every login attempt — even with the correct password — is rejected with `AccountLockedOut`. The lockout cannot be manually shortened; use `ReactivateUser` only if the account was also deactivated, or wait for the lockout window to expire.
 </Warning>
 
-## Registration commands
+## Registration Commands
 
 ClinicFlow exposes four distinct registration commands, one per role. All share the same fields but are isolated so that role-specific authorization policies can be applied at the presentation layer.
 
@@ -187,9 +187,9 @@ public interface IRefreshTokenService
 
 Implementations should be provided by the Infrastructure / Presentation layer. `LogoutUser` uses this interface to invalidate the user's session.
 
-## Phone verification
+## Phone Verification
 
-Phone verification is a two-step process orchestrated through `IPhoneVerificationService` (a domain interface implemented in Infrastructure).
+Phone verification is a two-step process orchestrated through `IPhoneVerificationService` — a domain interface (in `ClinicFlow.Domain.Interfaces.Services`) implemented in the Infrastructure layer.
 
 <Steps>
   <Step title="Send verification code">
@@ -199,7 +199,7 @@ Phone verification is a two-step process orchestrated through `IPhoneVerificatio
     public sealed record SendPhoneVerificationCommand(Guid UserId) : IRequest;
     ```
 
-    The handler loads the user, reads `User.PhoneNumber`, and calls `IPhoneVerificationService.SendVerificationCodeAsync`.
+    The handler loads the user, reads `User.PhoneNumber`, and calls `IPhoneVerificationService.SendVerificationCodeAsync(user.PhoneNumber, cancellationToken)`.
   </Step>
 
   <Step title="Verify code">
@@ -209,11 +209,27 @@ Phone verification is a two-step process orchestrated through `IPhoneVerificatio
     public sealed record VerifyPhoneCommand(Guid UserId, string Code) : IRequest;
     ```
 
-    The handler calls `IPhoneVerificationService.VerifyCodeAsync`, passes the result into `User.MarkPhoneAsVerified(isVerificationCodeValid)`, and saves. Throws `InvalidVerificationCode` if the code is wrong and `PhoneAlreadyVerified` if the number is already verified.
+    The handler calls `IPhoneVerificationService.VerifyCodeAsync(user.PhoneNumber, code, cancellationToken)`, passes the boolean result into `User.MarkPhoneAsVerified(isVerificationCodeValid)`, and saves. Throws `InvalidVerificationCode` if the code is wrong and `PhoneAlreadyVerified` if the number is already verified.
   </Step>
 </Steps>
 
-## Password management
+### IPhoneVerificationService
+
+```csharp
+public interface IPhoneVerificationService
+{
+    Task SendVerificationCodeAsync(
+        PhoneNumber phoneNumber,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> VerifyCodeAsync(
+        PhoneNumber phoneNumber,
+        string code,
+        CancellationToken cancellationToken = default);
+}
+```
+
+## Password Management
 
 ### ChangePassword
 
@@ -229,7 +245,7 @@ public sealed record ChangePasswordCommand(
 
 The handler verifies the current password hash before calling `User.ChangePassword(newHash)`. Submitting an incorrect `CurrentPassword` throws `InvalidCredentials`.
 
-### Password reset flow
+### Password Reset Flow
 
 The reset flow is designed to **prevent email enumeration**: `RequestPasswordReset` silently succeeds even when the email does not exist.
 
@@ -255,19 +271,19 @@ The reset flow is designed to **prevent email enumeration**: `RequestPasswordRes
   </Step>
 </Steps>
 
-### Supporting interfaces
+### Supporting Interfaces
 
 ```csharp
 public interface IPasswordResetTokenService
 {
     /// <summary>Generates a secure, temporary reset token for the user.</summary>
-    Task<string> GenerateTokenAsync(Guid userId, CancellationToken ct = default);
+    Task<string> GenerateTokenAsync(Guid userId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Validates the token and returns the associated user ID,
     /// or null if invalid / expired.
     /// </summary>
-    Task<Guid?> ValidateTokenAsync(string token, CancellationToken ct = default);
+    Task<Guid?> ValidateTokenAsync(string token, CancellationToken cancellationToken = default);
 }
 
 public interface IEmailService
@@ -276,15 +292,15 @@ public interface IEmailService
     Task SendPasswordResetEmailAsync(
         string email,
         string resetToken,
-        CancellationToken ct = default);
+        CancellationToken cancellationToken = default);
 }
 ```
 
-## Deactivation and reactivation
+## Deactivation and Reactivation
 
 ```csharp
-public sealed record DeactivateUserCommand(Guid UserId)   : IRequest;
-public sealed record ReactivateUserCommand(Guid UserId)   : IRequest;
+public sealed record DeactivateUserCommand(Guid UserId) : IRequest;
+public sealed record ReactivateUserCommand(Guid UserId) : IRequest;
 ```
 
 `DeactivateUser` sets `IsActive = false`; `ReactivateUser` sets it back to `true` and resets `FailedLoginAttempts` and `LockoutEnd`. A deactivated user cannot log in — `User.RecordLogin` throws `AccountInactive` regardless of the password.

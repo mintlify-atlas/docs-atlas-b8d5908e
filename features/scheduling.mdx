@@ -51,13 +51,13 @@ Use `CreateScheduleCommand` when adding one availability slot at a time:
 ```csharp
 public sealed record CreateScheduleCommand(
     Guid DoctorId,
-    DayOfWeek DayOfWeek,    // e.g. DayOfWeek.Monday (0–6)
+    DayOfWeek DayOfWeek,    // e.g. DayOfWeek.Monday
     TimeOnly StartTime,     // e.g. new TimeOnly(9, 0)
     TimeOnly EndTime        // e.g. new TimeOnly(17, 0); must be after StartTime
 ) : IRequest<Guid>;
 ```
 
-The handler calls `Schedule.EnsureNoDuplicateDay` against the doctor's existing active schedules before persisting. On success it returns the new `Schedule` ID.
+The handler calls `Schedule.EnsureNoDuplicateDay` against the doctor's existing schedules before persisting. On success it returns the new `Schedule` ID.
 
 ### SetupWeeklyScheduleCommand — Batch Creation
 
@@ -140,11 +140,12 @@ public void Deactivate()
         throw new DomainValidationException(DomainErrors.Schedule.AlreadyInactive);
 
     IsActive = false;
+
     AddDomainEvent(new ScheduleDeactivatedEvent(Id, DoctorId, DayOfWeek));
 }
 ```
 
-`ScheduleDeactivatedEvent` carries the `ScheduleId`, `DoctorId`, and the affected `DayOfWeek`. A downstream event handler listens for this event and calls `appointment.MarkAsRequiresReassignment()` on every future `Scheduled` appointment for that doctor on that day of the week.
+`ScheduleDeactivatedEvent` carries the `ScheduleId`, `DoctorId`, and the affected `DayOfWeek`. A downstream event handler (`ScheduleDeactivatedEventHandler`) listens for this event and calls `appointment.MarkAsRequiresReassignment()` on every future `Scheduled` appointment for that doctor whose `ScheduledDate.DayOfWeek` matches the deactivated day.
 
 <Note>
   Deactivating a schedule does **not** cancel any existing appointments. Appointments that fall within the deactivated slot are transitioned to `RequiresReassignment` status. Staff must then use `ReassignAppointment` to move each affected appointment to a new doctor and time slot before the scheduled date. See the [Appointments](/features/appointments) page for the full reassignment flow.
@@ -205,7 +206,7 @@ Consumers should filter by `IsActive == true` to display only bookable slots. Th
 
 | Command | Actor | Effect |
 |---|---|---|
-| `CreateScheduleCommand` | Admin / Staff | Creates one schedule slot; rejects duplicates on the same day |
+| `CreateScheduleCommand` | Admin / Staff | Creates one schedule slot; rejects duplicates on the same active day |
 | `SetupWeeklyScheduleCommand` | Admin / Staff | Creates multiple slots in a single batch; duplicate check applies per slot |
 | `UpdateScheduleCommand` | Admin / Staff | Replaces the time range of an existing active slot |
 | `DeactivateScheduleCommand` | Admin / Staff | Sets `IsActive = false`; fires `ScheduleDeactivatedEvent` → appointments become `RequiresReassignment` |
@@ -219,12 +220,12 @@ Consumers should filter by `IsActive == true` to display only bookable slots. Th
 ```csharp
 public interface IScheduleRepository
 {
-    Task<Schedule?> GetByIdAsync(Guid id, CancellationToken ct = default);
-    Task<Schedule?> GetByDoctorAndDayAsync(Guid doctorId, DayOfWeek day, CancellationToken ct = default);
-    Task<IReadOnlyList<Schedule>> GetByDoctorIdAsync(Guid doctorId, CancellationToken ct = default);
-    Task<IReadOnlyList<Schedule>> GetActiveByDoctorIdAsync(Guid doctorId, CancellationToken ct = default);
-    Task CreateAsync(Schedule schedule, CancellationToken ct = default);
-    Task CreateRangeAsync(IReadOnlyList<Schedule> schedules, CancellationToken ct = default);
+    Task<Schedule?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<Schedule?> GetByDoctorAndDayAsync(Guid doctorId, DayOfWeek day, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<Schedule>> GetByDoctorIdAsync(Guid doctorId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<Schedule>> GetActiveByDoctorIdAsync(Guid doctorId, CancellationToken cancellationToken = default);
+    Task CreateAsync(Schedule schedule, CancellationToken cancellationToken = default);
+    Task CreateRangeAsync(IReadOnlyList<Schedule> schedules, CancellationToken cancellationToken = default);
 }
 ```
 

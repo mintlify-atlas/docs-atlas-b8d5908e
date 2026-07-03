@@ -6,7 +6,7 @@ description: "Define JSON Schema–driven form templates in ClinicFlow, attach t
 
 Clinical form templates give ClinicFlow a schema-driven extensibility point: instead of hardcoding specialty-specific fields, an administrator defines a `ClinicalFormTemplate` with a JSON Schema definition. The template is then attached to one or more `AppointmentTypeDefinition` entities as a required form. When a doctor completes an encounter, the system validates every submitted `DynamicClinicalDetail` payload against its template's schema before the record is saved.
 
-## The ClinicalFormTemplate entity
+## The ClinicalFormTemplate Entity
 
 `ClinicalFormTemplate` extends `SoftDeletableEntity`, so deactivation uses the same soft-delete pattern as doctors — the record remains in the database but is filtered out of active queries.
 
@@ -32,25 +32,37 @@ public class ClinicalFormTemplate : SoftDeletableEntity
 
 | Field | Type | Constraints |
 |---|---|---|
-| `Code` | `string` | Required; unique; **immutable** after creation |
-| `Name` | `string` | Required; max 100 chars; unique |
-| `Description` | `string` | Optional; max 500 chars |
+| `Code` | `string` | Required; unique; no public setter — treated as immutable after creation |
+| `Name` | `string` | Required; unique |
+| `Description` | `string` | Optional |
 | `JsonSchemaDefinition` | `string` | Must be valid JSON Schema draft-07; defaults to `"{}"` |
 
 <Note>
-  The `Code` field is a **natural key** — it is what `IClinicalDetailRecord.TemplateCode` references. Once a template is used in a medical record, changing its `Code` would orphan those historical records, which is why the field is `init`-only after `ClinicalFormTemplate.Create`.
+  The `Code` field is a **natural key** — it is what `IClinicalDetailRecord.TemplateCode` references. Once a template is used in a medical record, changing its `Code` would orphan those historical records. The field has a `private set` accessor; it is set once by `ClinicalFormTemplate.Create` and no public mutation method exposes it afterward.
 </Note>
 
-## How templates are attached to appointment types
+## How Templates Are Attached to Appointment Types
 
 Templates become mandatory for an appointment type through two application-layer commands:
 
 - **`AddRequiredTemplateToAppointmentType`** — associates a `ClinicalFormTemplate` (by `TemplateId`) with an `AppointmentTypeDefinition`. From that point forward, every `CompleteMedicalEncounter` request for that appointment type must include a `DynamicClinicalDetailDto` whose `TemplateCode` matches the attached template.
 - **`RemoveRequiredTemplateFromAppointmentType`** — detaches the template, making it optional for future encounters (historical records are unaffected).
 
+```csharp
+public sealed record AddRequiredTemplateToAppointmentTypeCommand(
+    Guid AppointmentTypeId,
+    Guid TemplateId
+) : IRequest;
+
+public sealed record RemoveRequiredTemplateFromAppointmentTypeCommand(
+    Guid AppointmentTypeId,
+    Guid TemplateId
+) : IRequest;
+```
+
 At encounter time, `MetadataFormValidationPolicy` (an `IMedicalRecordValidationPolicy` implementation) iterates over `AppointmentTypeDefinition.RequiredTemplates` and verifies that the submitted `Details` list contains an entry for every required template code.
 
-## Schema validation interfaces
+## Schema Validation Interfaces
 
 Two distinct interfaces guard the schema at different lifecycle stages.
 
@@ -235,7 +247,7 @@ The following accordion shows a complete `JsonSchemaDefinition` for a simple blo
   Both `IJsonSchemaDefinitionValidator` and `IJsonSchemaValidator` explicitly target the **JSON Schema draft-07** specification. Infrastructure implementations (e.g., using [NJsonSchema](https://github.com/RicoSuter/NJsonSchema) or [JsonSchema.Net](https://github.com/gregsdennis/json-everything)) must conform to draft-07 semantics. Using a different draft may cause silent validation discrepancies.
 </Note>
 
-## Soft-delete and lifecycle
+## Soft-Delete and Lifecycle
 
 <Tabs>
   <Tab title="Active">

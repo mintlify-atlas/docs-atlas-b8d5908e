@@ -66,10 +66,10 @@ public record PersonName
 
 ### BloodType
 
-`BloodType` is validated against a fixed set of accepted values:
+`BloodType` is validated against a fixed set of exactly eight accepted values:
 
 ```csharp
-// Valid values:
+// Valid values (all 8 ABO/Rh combinations):
 "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"
 ```
 
@@ -150,8 +150,27 @@ public sealed record AddFamilyMemberCommand(
 
 The handler calls `Patient.CreateFamilyMember(...)`. Passing `Relationship = Self` throws a `DomainValidationException` — use `CreatePatientProfileCommand` to create the primary profile.
 
+### AddCompleteFamilyMemberCommand
+
+An alternative that creates a family member profile with all medical data in one step, mirroring `CreateCompletePatientProfileCommand` for self profiles:
+
+```csharp
+public sealed record AddCompleteFamilyMemberCommand(
+    Guid UserId,
+    string FirstName,
+    string LastName,
+    DateOnly DateOfBirth,
+    string BloodType,
+    string Allergies,
+    string ChronicConditions,
+    string EmergencyContactName,
+    string EmergencyContactPhone,
+    PatientRelationship Relationship
+) : IRequest<Guid>;
+```
+
 <Tip>
-  Family member profiles start without medical data, just like basic self profiles. You will need to call `UpdatePatientProfile` for each family member before they can book appointments.
+  Family member profiles created with `AddFamilyMemberCommand` start without medical data. You will need to call `UpdatePatientProfile` for each such member before they can book appointments. Use `AddCompleteFamilyMemberCommand` to skip that step.
 </Tip>
 
 ---
@@ -275,6 +294,7 @@ Nullable fields (`BloodType`, `EmergencyContactName`, `EmergencyContactPhone`) i
 | `CreatePatientProfileCommand` | User (self-registration) | One `Self` profile per user; `DateOfBirth` must not be in future |
 | `CreateCompletePatientProfileCommand` | User (self-registration) | Same as above; also validates `BloodType` and emergency contact fields |
 | `AddFamilyMemberCommand` | User | `Relationship` must not be `Self`; no limit on family member count |
+| `AddCompleteFamilyMemberCommand` | User | Same as above; also sets medical profile and emergency contact immediately |
 | `UpdatePatientProfileCommand` | User / Staff | Updates medical data and emergency contact for any patient the user owns |
 | `RemoveFamilyMemberCommand` | User | `UserId` must own the patient; cannot remove `Self` |
 | `ClosePatientAccountCommand` | User | Must be `Self`; no pending appointments allowed |

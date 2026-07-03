@@ -1,13 +1,13 @@
 ---
 title: "Integrating Email, Phone, and Authentication Services"
 sidebarTitle: "Integrations"
-description: "The six infrastructure service interfaces ClinicFlow requires from the host application, including email, phone verification, password hashing, token management, and scheduling regulations."
+description: "Interface reference for ClinicFlow's required service contracts: email, phone verification, password hashing, token management, and regional scheduling."
 ---
 
-ClinicFlow is built on a clean-architecture layering model where the Domain and Application layers define **contracts** (interfaces) but contain no concrete infrastructure code. Sending emails, hashing passwords, verifying phone numbers, and enforcing regional scheduling rules are all responsibilities that must be fulfilled by the **host application** (or a dedicated Infrastructure project) through concrete implementations registered in the dependency injection container.
+ClinicFlow is built on a clean-architecture layering model where the Domain and Application layers define **contracts** (interfaces) but contain no concrete infrastructure code. Sending emails, hashing passwords, verifying phone numbers, and enforcing regional scheduling rules are all responsibilities that must be fulfilled by the **host application** (or a dedicated Infrastructure project) through concrete implementations registered in the dependency injection container. Seven interfaces must be implemented in total: four in the Application layer and three in the Domain layer.
 
 <Note>
-  All six interfaces described on this page define the contract only. No default implementations are shipped with ClinicFlow's Domain or Application assemblies. Your host project is responsible for providing implementations and registering them with the DI container before calling `AddApplicationServices()`.
+  All seven interfaces described on this page define the contract only. No default implementations are shipped with ClinicFlow's Domain or Application assemblies. Your host project is responsible for providing implementations and registering them with the DI container before calling `AddApplicationServices()`.
 </Note>
 
 ## Interface Reference
@@ -232,7 +232,7 @@ The method returns a `SchedulingClearance` value object. If the scheduling attem
 
 ## Registering Implementations
 
-In your host or Infrastructure project, register all six implementations before calling `AddApplicationServices()`:
+In your host or Infrastructure project, register all seven implementations before calling `AddApplicationServices()`:
 
 ```csharp
 // Program.cs or a dedicated extension method

@@ -225,12 +225,14 @@ Domain events allow entities to signal that something meaningful happened withou
 
 ### Step 1 — Define the event record
 
-Domain event records live in `ClinicFlow.Domain/<Feature>/Events/`:
+Domain event records live in `ClinicFlow.Domain/Events/<Feature>/` and implement `IDomainEvent`:
 
 ```csharp
-// ClinicFlow.Domain/AppointmentTypes/Events/AppointmentTypeCreatedEvent.cs
+// ClinicFlow.Domain/Events/AppointmentTypes/AppointmentTypeCreatedEvent.cs
 
 using ClinicFlow.Domain.Common;
+
+namespace ClinicFlow.Domain.Events.AppointmentTypes;
 
 public sealed record AppointmentTypeCreatedEvent(Guid AppointmentTypeId) : IDomainEvent;
 ```
@@ -250,21 +252,26 @@ public static AppointmentTypeDefinition Create(/* ... */)
 
 ### Step 3 — Handle the event in Application
 
-Create a `INotificationHandler<TEvent>` in the Application layer. MediatR dispatches domain events via `IPublisher.Publish()` — typically invoked by an infrastructure interceptor or `SaveChanges` override:
+Domain events are wrapped in `DomainEventNotification<TEvent>` by `UnitOfWork` before being published via MediatR's `IPublisher`. Your handler must therefore implement `INotificationHandler<DomainEventNotification<TEvent>>`:
 
 ```csharp
-// ClinicFlow.Application/AppointmentTypes/Events/AppointmentTypeCreatedEventHandler.cs
+// ClinicFlow.Application/AppointmentTypes/EventHandlers/AppointmentTypeCreatedEventHandler.cs
 
+using ClinicFlow.Application.Common.Models;
+using ClinicFlow.Domain.Events.AppointmentTypes;
 using MediatR;
 
-public sealed class AppointmentTypeCreatedEventHandler(IEmailService emailService)
-    : INotificationHandler<AppointmentTypeCreatedEvent>
+namespace ClinicFlow.Application.AppointmentTypes.EventHandlers;
+
+public sealed class AppointmentTypeCreatedEventHandler
+    : INotificationHandler<DomainEventNotification<AppointmentTypeCreatedEvent>>
 {
     public Task Handle(
-        AppointmentTypeCreatedEvent notification,
+        DomainEventNotification<AppointmentTypeCreatedEvent> notification,
         CancellationToken cancellationToken
     )
     {
+        var domainEvent = notification.DomainEvent;
         // Perform side effects: send notification, update read model, etc.
         return Task.CompletedTask;
     }
@@ -291,7 +298,7 @@ public sealed class DefaultRegionalSchedulingService : IRegionalSchedulingServic
     )
     {
         // No regional restrictions — always grant clearance.
-        return SchedulingClearance.Approved();
+        return SchedulingClearance.Granted();
     }
 }
 ```

@@ -1,13 +1,13 @@
 ---
-title: "Patient Penalty Commands and Queries Reference"
+title: "Patient Penalty Commands and Queries in ClinicFlow"
 sidebarTitle: "Penalties"
-description: "Reference for the ClinicFlow penalty system, covering manual patient blocks, penalty removal, and queries for active warnings and blocked patients."
+description: "CQRS reference for the ClinicFlow penalty system, covering manual patient blocks, penalty removal, and queries for active warnings and blocked patients."
 ---
 
 The Penalties module enforces booking-eligibility rules by recording warnings and temporary blocks against patient profiles. Penalties are created in two ways: **automatically** by the domain when a patient no-shows or cancels too late, and **manually** by clinic staff using the `BlockPatient` command. Manual blocks always result in a `TemporaryBlock` penalty with a staff-defined duration. Automatic warnings and blocks are created internally by domain event handlers and are not exposed as commands.
 
 <Note>
-  Automatic penalties (warnings for late cancellations, blocks for repeat no-shows) are raised by domain event handlers that react to `AppointmentNoShowedEvent` and `AppointmentLateCancelledEvent`. These internal penalty records share the same `PatientPenalty` entity and DTO as manual blocks, and appear in all penalty query results. The `AppointmentId` field on the DTO is non-null for automatic penalties and `null` for manual blocks.
+  Automatic penalties (warnings for late cancellations, blocks for repeat no-shows) are raised by domain event handlers that react to `AppointmentMarkedAsNoShowEvent` and `AppointmentLateCancelledEvent`. These internal penalty records share the same `PatientPenalty` entity and DTO as manual blocks, and appear in all penalty query results. The `AppointmentId` field on the DTO is non-null for automatic penalties and `null` for manual blocks.
 </Note>
 
 ---

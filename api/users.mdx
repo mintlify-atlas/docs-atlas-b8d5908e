@@ -1,7 +1,7 @@
 ---
-title: "User Management Commands and Queries Reference"
+title: "User Management Commands and Queries in ClinicFlow"
 sidebarTitle: "Users"
-description: "Complete reference for registering, deactivating, and querying users across all roles — Patient, Doctor, Receptionist, and Admin — in ClinicFlow's CQRS layer."
+description: "Complete reference for registering, deactivating, and querying users across all roles — Patient, Doctor, Receptionist, and Admin — in ClinicFlow."
 ---
 
 User management in ClinicFlow is handled entirely through MediatR commands and queries. There is no REST layer; commands are dispatched directly via `IMediator.Send()` in the presentation layer. All commands use FluentValidation pipelines that run before the handler, and all write operations are wrapped in a `IUnitOfWork` that commits atomically.

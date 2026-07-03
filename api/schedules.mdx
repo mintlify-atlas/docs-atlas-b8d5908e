@@ -1,7 +1,7 @@
 ---
-title: "Doctor Schedule Commands and Queries Reference"
+title: "Doctor Schedule Commands and Queries in ClinicFlow"
 sidebarTitle: "Schedules"
-description: "Reference for managing recurring doctor availability slots, including weekly bulk setup, individual slot commands, and schedule queries."
+description: "CQRS reference for managing recurring doctor availability slots, including weekly bulk setup, individual slot creation, and schedule queries."
 ---
 
 The Schedules module manages recurring weekly availability slots for doctors. Each `Schedule` entity represents a single day-of-week window during which a doctor accepts appointments. Slots carry an `IsActive` flag — inactive slots no longer accept new bookings but do not retroactively affect existing appointments. All commands and queries are dispatched via MediatR and validated with FluentValidation before any domain logic runs.

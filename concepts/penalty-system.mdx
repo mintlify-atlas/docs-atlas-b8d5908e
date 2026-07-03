@@ -39,11 +39,9 @@ public static IEnumerable<PatientPenalty> ApplyPenalty(
     var history = new PenaltyHistory(existingPenalties);
     var penaltiesToApply = new List<PatientPenalty>();
 
-    // Step 1 — always issue a Warning
     var warning = PatientPenalty.CreateAutomaticWarning(patientId, appointmentId, reason);
     penaltiesToApply.Add(warning);
 
-    // Step 2 — escalate to a block only if prior warnings exist AND the patient is not already blocked
     if (
         !history.HasPriorWarnings
         || history.IsCurrentlyBlocked(DateOnly.FromDateTime(referenceTime))
@@ -115,7 +113,6 @@ private static readonly BlockDuration[] EscalationLadder =
 
 public BlockDuration DetermineNextBlockDuration()
 {
-    // TotalHistoricalBlocks counts all blocks — active, expired, and removed
     var escalationLevel = Math.Min(TotalHistoricalBlocks, EscalationLadder.Length - 1);
     return EscalationLadder[escalationLevel];
 }
@@ -152,7 +149,7 @@ public void EnsureNotBlocked(DateOnly referenceDate)
 }
 ```
 
-`PatientBlockedException` carries the latest `BlockedUntil` date so the API can communicate exactly when the patient becomes eligible again.
+`PatientBlockedException` carries the latest `BlockedUntil` date so callers can communicate exactly when the patient becomes eligible to book again.
 
 ## PatientPenalty Fields
 

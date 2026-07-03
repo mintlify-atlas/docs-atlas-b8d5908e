@@ -151,19 +151,19 @@ Every use case is expressed as either a **Command** (mutates state, returns no o
     ├── MarkAppointmentAsNoShowByDoctor/
     ├── MarkAppointmentAsNoShowByStaff/
     ├── ReassignAppointment/
-    ├── RescheduleAppointmentByDoctor/
-    ├── RescheduleAppointmentByPatient/
-    ├── RescheduleAppointmentByStaff/
-    ├── ScheduleAppointmentByDoctor/
-    ├── ScheduleAppointmentByPatient/
-    └── ScheduleAppointmentByStaff/
+    ├── RescheduleByDoctor/
+    ├── RescheduleByPatient/
+    ├── RescheduleByStaff/
+    ├── ScheduleByDoctor/
+    ├── ScheduleByPatient/
+    └── ScheduleByStaff/
     ```
   </Tab>
   <Tab title="Queries (sample)">
     ```
     Appointments/Queries/
     ├── GetAppointmentById/
-    ├── GetAppointmentsByDate/
+    ├── GetAppointmentsByDateRange/
     ├── GetAppointmentsByDoctorId/
     └── GetAppointmentsByPatientId/
 
@@ -177,20 +177,19 @@ Every use case is expressed as either a **Command** (mutates state, returns no o
   </Tab>
 </Tabs>
 
-Feature areas covered: `Appointments`, `AppointmentTypes`, `Doctors`, `MedicalRecords`, `MedicalSpecialties`, `Patients`, `PatientPenalties`, `Schedules`, `Users`.
+Feature areas covered: `Appointments`, `AppointmentTypes`, `ClinicalFormTemplates`, `Doctors`, `MedicalRecords`, `MedicalSpecialties`, `Patients`, `Penalties`, `Schedules`, `Users`.
 
 ### ValidationBehavior pipeline
 
 All commands and queries pass through the `ValidationBehavior<TRequest, TResponse>` MediatR pipeline behavior before reaching their handler. It runs every registered FluentValidation `IValidator<TRequest>` in parallel and throws an application-level `ValidationException` if any rules fail — preventing any invalid request from touching the domain or the database.
 
 ```csharp
-/// <summary>
-/// Intercepts MediatR requests to run registered FluentValidation rules before executing the handler.
-/// </summary>
+// ClinicFlow.Application/Behaviors/ValidationBehavior.cs
 public class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidator<TRequest>> validators)
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
 {
+    /// <inheritdoc />
     public async Task<TResponse> Handle(
         TRequest request,
         RequestHandlerDelegate<TResponse> next,
@@ -299,11 +298,14 @@ public static IServiceCollection AddInfrastructureServices(
         {
             options.UseSeeding(
                 (context, _) =>
-                    DbSeeder.Seed((ApplicationDbContext)context, TimeProvider.System)
+                    Persistence.Seeding.DbSeeder.Seed(
+                        (ApplicationDbContext)context,
+                        TimeProvider.System
+                    )
             );
             options.UseAsyncSeeding(
                 (context, _, cancellationToken) =>
-                    DbSeeder.SeedAsync(
+                    Persistence.Seeding.DbSeeder.SeedAsync(
                         (ApplicationDbContext)context,
                         TimeProvider.System,
                         cancellationToken
@@ -314,7 +316,10 @@ public static IServiceCollection AddInfrastructureServices(
 
     services.AddScoped<IUnitOfWork, UnitOfWork>();
     services.AddScoped<IAppointmentRepository, AppointmentRepository>();
-    services.AddScoped<IAppointmentTypeDefinitionRepository, AppointmentTypeDefinitionRepository>();
+    services.AddScoped<
+        IAppointmentTypeDefinitionRepository,
+        AppointmentTypeDefinitionRepository
+    >();
 
     return services;
 }
